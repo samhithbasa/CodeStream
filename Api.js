@@ -24,11 +24,19 @@ const Groq = require("groq-sdk");
 const app = express();
 app.set('trust proxy', 1);
 
+// The portfolio may show these public pages in a frame. Every other page,
+// including login, profile and admin, can only be framed by CodeStream itself.
+const PORTFOLIO_ORIGINS = (process.env.PORTFOLIO_ORIGINS ||
+    'https://samhith-portfolio-alpha.vercel.app http://localhost:5173').split(/[\s,]+/).filter(Boolean).join(' ');
+const FRAMEABLE_PAGES = new Set(['/', '/editor', '/frontend-editor', '/features', '/features.html']);
+
 // Security and Privacy Headers Middleware
 app.use((req, res, next) => {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: https:; connect-src 'self' ws: wss: https://accounts.google.com; frame-src 'self' https://accounts.google.com; object-src 'none'; worker-src 'self' blob:; child-src 'self' blob:;");
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    const frameable = FRAMEABLE_PAGES.has(req.path);
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: https:; connect-src 'self' ws: wss: https://accounts.google.com; frame-src 'self' https://accounts.google.com; object-src 'none'; worker-src 'self' blob:; child-src 'self' blob:; frame-ancestors 'self'" + (frameable ? ' ' + PORTFOLIO_ORIGINS : ''));
+    // X-Frame-Options cannot name other sites, so frame-ancestors covers these pages
+    if (!frameable) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
