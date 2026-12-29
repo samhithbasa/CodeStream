@@ -4,7 +4,8 @@
   "main": "landing.js",
   "scripts": {
     "start": "node Api.js",
-    "build": "npm --prefix client ci && npm --prefix client run build",
+    "build": "npm --prefix client ci --include=dev && npm --prefix client run build",
+    "postinstall": "node -e \"process.env.RENDER && require('fs').existsSync('client/package.json') && require('child_process').execSync('npm run build', { stdio: 'inherit' })\"",
     "dev": "npm --prefix client run dev",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
