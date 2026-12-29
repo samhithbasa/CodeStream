@@ -1,0 +1,7 @@
+@media (min-width: 861px) { .talk { grid-template-columns: 1fr 1.1fr; } } .talk .sign-form { width: min(540px, 100%); } .talk .sign-form > svg { color: var(--accent); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+.chips { display: flex; flex-wrap: wrap; gap: 0.5rem; border: 0; padding: 0; margin: 0; min-width: 0; } .chips legend { font-size: 0.9rem; font-weight: 600; padding: 0; margin-bottom: 0.5rem; }
+.chips label { position: relative; cursor: pointer; } .chips input { position: absolute; opacity: 0; inset: 0; } .chips span { display: block; padding: 0.45rem 1rem; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--paper); font-size: 0.93rem; font-weight: 550; transition: background-color 0.25s, border-color 0.25s, transform 0.35s var(--ease); }
+.chips label:hover span { border-color: var(--gold); transform: translateY(-1px); } .chips input:checked + span { background: var(--gold); border-color: var(--gold); color: var(--obsidian); } .chips input:focus-visible + span { outline: 2px solid var(--gold); outline-offset: 3px; }
+.plane { display: inline-flex; } .plane.flying { position: fixed; z-index: 110; color: var(--accent); pointer-events: none; } .small { font-size: 0.9rem; }
+@media (max-width: 560px) { .pair { grid-template-columns: 1fr; } }

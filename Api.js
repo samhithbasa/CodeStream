@@ -8,6 +8,7 @@ const compiler = require("compilex");
 const fs = require("fs");
 const { v4: uuidv4 } = require("uuid");
 const { connect, getDb } = require('./db');
+const store = require('./store');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
@@ -34,7 +35,7 @@ const FRAMEABLE_PAGES = new Set(['/', '/editor', '/frontend-editor', '/features'
 app.use((req, res, next) => {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     const frameable = FRAMEABLE_PAGES.has(req.path);
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: https:; connect-src 'self' ws: wss: https://accounts.google.com; frame-src 'self' https://accounts.google.com; object-src 'none'; worker-src 'self' blob:; child-src 'self' blob:; frame-ancestors 'self'" + (frameable ? ' ' + PORTFOLIO_ORIGINS : ''));
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: blob: https:; connect-src 'self' blob: ws: wss: https://accounts.google.com; frame-src 'self' https://accounts.google.com; object-src 'none'; worker-src 'self' blob:; child-src 'self' blob:; frame-ancestors 'self'" + (frameable ? ' ' + PORTFOLIO_ORIGINS : ''));
     // X-Frame-Options cannot name other sites, so frame-ancestors covers these pages
     if (!frameable) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -74,18 +75,6 @@ if (!fs.existsSync(tempDir)) {
     fs.mkdirSync(tempDir, { recursive: true });
 }
 
-const FRONTEND_STORAGE_DIR = path.join(__dirname, "frontend_projects");
-if (!fs.existsSync(FRONTEND_STORAGE_DIR)) {
-    fs.mkdirSync(FRONTEND_STORAGE_DIR, { recursive: true });
-}
-
-const ASSETS_STORAGE_DIR = path.join(__dirname, "frontend_assets");
-if (!fs.existsSync(ASSETS_STORAGE_DIR)) {
-    fs.mkdirSync(ASSETS_STORAGE_DIR, { recursive: true });
-}
-
-const frontendProjects = new Map();
-
 const options = {
     stats: true,
     tempDir: tempDir
@@ -95,10 +84,38 @@ compiler.init(options);
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
-app.use(express.static(path.join(__dirname, "public")));
-app.use('/images', express.static(path.join(__dirname, "public", "images")));
-app.use('/js', express.static(path.join(__dirname, "public", "js")));
-app.use('/css', express.static(path.join(__dirname, "public", "css")));
+
+// The pages are built from client/ into client/dist (npm run build). Built files carry a
+// fingerprint in their name, so browsers may keep them for good.
+const SITE = path.join(__dirname, 'client', 'dist');
+const sitePage = path.join(SITE, 'index.html');
+const sendSite = (res, status = 200) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.status(status).sendFile(sitePage);
+};
+app.use('/assets', (req, res, next) => {
+    // Smaller copies made during the build
+    if (/\.(js|css|glb)$/.test(req.path) && !req.path.includes('..') && /\bbr\b/.test(req.headers['accept-encoding'] || '') && fs.existsSync(path.join(SITE, 'assets', `${req.path}.br`))) {
+        res.setHeader('Content-Type', req.path.endsWith('.js') ? 'text/javascript; charset=utf-8' : req.path.endsWith('.css') ? 'text/css; charset=utf-8' : 'model/gltf-binary');
+        res.setHeader('Content-Encoding', 'br');
+        req.url = req.url.replace(req.path, `${req.path}.br`);
+    }
+    res.setHeader('Vary', 'Accept-Encoding');
+    next();
+}, express.static(path.join(SITE, 'assets'), { immutable: true, maxAge: '1y', fallthrough: false }));
+app.use(express.static(SITE, { index: false }));
+
+// Addresses of the old pages, some of them in emails and bookmarks
+const OLD_PAGES = {
+    'landing': '/', 'code': '/editor', 'frontend-editor': '/frontend-editor', 'login': '/login', 'features': '/features', 'contact': '/contact',
+    'help': '/help', 'privacy': '/privacy', 'terms': '/terms', 'profile': '/profile', 'reset-password': '/reset-password', 'reset-success': '/reset-success', 'admin-tickets': '/admin'
+};
+app.get('/:page.html', (req, res, next) => {
+    const query = url.parse(req.url).search || '';
+    if (req.params.page === 'register') return res.redirect(301, `/login?mode=register${query.replace('?', '&')}`);
+    const now = OLD_PAGES[req.params.page];
+    return now ? res.redirect(301, now + query) : next();
+});
 
 // Google OAuth2 client configuration
 const oauth2Client = new google.auth.OAuth2(
@@ -390,6 +407,16 @@ const otpLimiter = rateLimit({
     legacyHeaders: false
 });
 
+// Codes and passwords cannot be tried out one after another
+const guessLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    skipSuccessfulRequests: true,
+    message: 'Too many attempts. Please wait a few minutes and try again.',
+    standardHeaders: true,
+    legacyHeaders: false
+});
+
 const passwordResetLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
     max: 3,
@@ -398,70 +425,9 @@ const passwordResetLimiter = rateLimit({
     legacyHeaders: false
 });
 
-app.get("/", (req, res) => {
-    res.sendFile(path.join(__dirname, "public", "landing.html"));
-});
-
-app.get("/editor", (req, res) => {
-    compiler.flush(() => console.log("Deleted previous temporary files"));
-    res.sendFile(path.join(__dirname, "public", "code.html"));
-});
-
-app.get('/frontend-editor', (req, res) => {
-    res.sendFile(path.join(__dirname, "public", "frontend-editor.html"));
-});
-
-app.get('/admin', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'admin-tickets.html'));
-});
-
-app.post("/editor", (req, res) => {
-    compiler.flush(() => console.log("Deleted previous temporary files"));
-    res.sendFile(path.join(__dirname, "public", "code.html"));
-});
-
-// Serve all your HTML pages
-app.get('/login', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'login.html'));
-});
-
-app.get('/register', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'register.html'));
-});
-
-app.get('/reset-password', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'reset-password.html'));
-});
-
-
-app.get('/features', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'features.html'));
-});
-
-app.get('/contact', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'contact.html'));
-});
-
-app.get('/help', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'help.html'));
-});
-
-app.get('/privacy', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'privacy.html'));
-});
-
-app.get('/terms', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'terms.html'));
-});
-
-app.get('/pricing', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'pricing.html'));
-});
-
-app.get('/profile', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'profile.html'));
-});
-
+const PAGES = ['/', '/editor', '/frontend-editor', '/features', '/login', '/reset-password', '/reset-success', '/profile', '/contact', '/help', '/privacy', '/terms', '/admin'];
+app.get(PAGES, (req, res) => sendSite(res));
+app.get('/register', (req, res) => res.redirect('/login?mode=register'));
 
 // Google OAuth routes
 app.get('/auth/google', (req, res) => {
@@ -527,7 +493,8 @@ app.get('/auth/google/callback', async (req, res) => {
 
         // Redirect to requested path or login (to show editor choice popup), with token in URL (page will set cookie)
         const statePath = req.query.state && decodeURIComponent(String(req.query.state));
-        const redirectTo = statePath || '/login.html';
+        // Only to a page of this site: the state can be written by anyone
+        const redirectTo = statePath && /^\/(?![/\\])/.test(statePath) ? statePath : '/login';
         const sep = redirectTo.includes('?') ? '&' : '?';
         res.redirect(`${redirectTo}${sep}token=${encodeURIComponent(token)}`);
 
@@ -535,65 +502,6 @@ app.get('/auth/google/callback', async (req, res) => {
         console.error('Google OAuth callback error:', error);
         res.status(500).send('Authentication failed. Please try again.');
     }
-});
-
-// Debug routes
-app.get('/debug-oauth', (req, res) => {
-    const authUrl = getGoogleAuthURL();
-    res.json({
-        oauthConfigured: true,
-        authUrl: authUrl,
-        redirectUri: process.env.GOOGLE_REDIRECT_URL || "http://localhost:3000/auth/google/callback",
-        clientId: "1079090693613-lovubh9n9s7bcm1jka6ssh1grm62usk5.apps.googleusercontent.com",
-        message: "Visit /auth/google to test OAuth"
-    });
-});
-
-app.get('/test-auth', (req, res) => {
-    res.json({
-        message: "Auth endpoints are working",
-        endpoints: {
-            googleAuth: "/auth/google",
-            googleCallback: "/auth/google/callback",
-            debug: "/debug-oauth"
-        }
-    });
-});
-
-// Add this debug route to check compilers
-app.get('/check-compilers', (req, res) => {
-    const { exec } = require('child_process');
-
-    const commands = [
-        { name: 'python3', cmd: 'python3 --version' },
-        { name: 'python', cmd: 'python --version' },
-        { name: 'g++', cmd: 'g++ --version' },
-        { name: 'javac', cmd: 'javac -version' },
-        { name: 'java', cmd: 'java -version' }
-    ];
-
-    const results = {};
-    let completed = 0;
-
-    commands.forEach(({ name, cmd }) => {
-        exec(cmd, (error, stdout, stderr) => {
-            results[name] = {
-                installed: !error,
-                output: stdout || stderr,
-                error: error ? error.message : null
-            };
-            completed++;
-
-            if (completed === commands.length) {
-                res.json({
-                    platform: process.platform,
-                    arch: process.arch,
-                    nodeVersion: process.version,
-                    results: results
-                });
-            }
-        });
-    });
 });
 
 function authenticateAdmin(req, res, next) {
@@ -609,8 +517,7 @@ function authenticateAdmin(req, res, next) {
 
         if (!isUserAdmin) {
             return res.status(403).json({
-                error: 'Admin access required',
-                details: decoded
+                error: 'Admin access required'
             });
         }
 
@@ -624,31 +531,11 @@ function authenticateAdmin(req, res, next) {
     }
 }
 
-app.get('/test-email', async (req, res) => {
-    try {
-        await sendEmailViaPython('/send-test-email', { to: process.env.EMAIL_USER });
-        res.send('Test email sent successfully');
-    } catch (error) {
-        console.error('Test email failed:', error);
-        res.status(500).send('Failed to send test email: ' + error.message);
-    }
-});
-
 app.get('/api/verify-admin-token', authenticateAdmin, (req, res) => {
     res.json({
         valid: true,
         user: req.user
     });
-});
-
-// Add this route to test ticket fetching
-app.get('/api/test-tickets', authenticateAdmin, async (req, res) => {
-    try {
-        const tickets = await contactSubmissions.find().toArray();
-        res.json(tickets);
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
 });
 
 app.post('/api/contact', async (req, res) => {
@@ -726,7 +613,7 @@ app.get('/api/admin/tickets', authenticateAdmin, async (req, res) => {
 app.put('/api/admin/tickets/:id', authenticateAdmin, async (req, res) => {
     try {
         const { id } = req.params;
-        const { status } = req.body;
+        const { status, resolutionNotes } = req.body;
 
         if (!['open', 'in-progress', 'resolved'].includes(status)) {
             return res.status(400).json({ error: 'Invalid status' });
@@ -739,13 +626,13 @@ app.put('/api/admin/tickets/:id', authenticateAdmin, async (req, res) => {
 
         const result = await contactSubmissions.updateOne(
             { _id: new ObjectId(id) },
-            { $set: { status, updatedAt: new Date() } }
+            { $set: { status, updatedAt: new Date(), ...(typeof resolutionNotes === 'string' ? { resolutionNotes: resolutionNotes.slice(0, 2000) } : {}) } }
         );
 
         if (result.modifiedCount > 0) {
             // Send notification for noteworthy status changes
             if (status === 'in-progress' || status === 'resolved') {
-                sendTicketUpdateEmail(ticket, status);
+                sendTicketUpdateEmail({ ...ticket, ...(typeof resolutionNotes === 'string' ? { resolutionNotes } : {}) }, status);
             }
         }
 
@@ -836,9 +723,12 @@ app.post('/send-otp', otpLimiter, async (req, res) => {
     }
 });
 
-app.post('/verify-otp', async (req, res) => {
+app.post('/verify-otp', guessLimiter, async (req, res) => {
     try {
-        const { email, otp, emailPassword, loginPassword } = req.body;
+        const { email, otp, loginPassword } = req.body;
+        if (typeof email !== 'string' || typeof otp !== 'string' || typeof loginPassword !== 'string') {
+            return res.status(400).json({ error: 'Email, code and password are required' });
+        }
         const db = getDb();
         const users = db.collection('users');
         const otps = db.collection('otps');
@@ -856,12 +746,10 @@ app.post('/verify-otp', async (req, res) => {
             return res.status(400).json({ error: 'OTP expired' });
         }
 
-        const hashedEmailPassword = await bcrypt.hash(emailPassword, 10);
         const hashedLoginPassword = await bcrypt.hash(loginPassword, 10);
 
         await users.insertOne({
             email,
-            emailPassword: hashedEmailPassword,
             loginPassword: hashedLoginPassword,
             createdAt: new Date()
         });
@@ -907,30 +795,8 @@ app.get('/verify-token', authenticateToken, (req, res) => {
 app.get('/api/user-stats', authenticateToken, async (req, res) => {
     try {
         const userId = req.user.userId;
-        let codeCount = 0;
-        let projectCount = 0;
-
-        // Count standard code snippets
-        if (fs.existsSync(CODE_STORAGE_DIR)) {
-            const codeFiles = fs.readdirSync(CODE_STORAGE_DIR);
-            codeCount = codeFiles.filter(file => {
-                try {
-                    const data = JSON.parse(fs.readFileSync(path.join(CODE_STORAGE_DIR, file), 'utf8'));
-                    return data.userId === userId;
-                } catch (e) { return false; }
-            }).length;
-        }
-
-        // Count frontend projects
-        if (fs.existsSync(FRONTEND_STORAGE_DIR)) {
-            const projectFiles = fs.readdirSync(FRONTEND_STORAGE_DIR);
-            projectCount = projectFiles.filter(file => {
-                try {
-                    const data = JSON.parse(fs.readFileSync(path.join(FRONTEND_STORAGE_DIR, file), 'utf8'));
-                    return data.userId === userId;
-                } catch (e) { return false; }
-            }).length;
-        }
+        const codeCount = (await store.codes.ofUser(userId)).length;
+        const projectCount = (await store.projects.ofUser(userId)).length;
 
         // Get user creation date if available from DB
         const db = getDb();
@@ -953,13 +819,19 @@ app.get('/api/user-stats', authenticateToken, async (req, res) => {
     }
 });
 
-app.post('/login', async (req, res) => {
+app.post('/login', guessLimiter, async (req, res) => {
     try {
         const { email, password } = req.body;
         const db = getDb();
         const users = db.collection('users');
 
+        if (typeof email !== 'string' || typeof password !== 'string') {
+            return res.status(400).json({ error: 'Email and password are required' });
+        }
         const user = await users.findOne({ email });
+        if (user && !user.loginPassword) {
+            return res.status(401).json({ error: 'This account was made with Google. Please use the Google button.' });
+        }
         if (!user) {
             return res.status(401).json({ error: 'Invalid email or password' });
         }
@@ -991,6 +863,7 @@ app.post('/login', async (req, res) => {
         });
     } catch (error) {
         console.error('Login error:', error);
+        res.status(500).json({ error: 'Could not sign you in. Please try again.' });
     }
 });
 
@@ -1034,27 +907,11 @@ app.delete('/api/delete-account', authenticateToken, async (req, res) => {
         // Delete all user data
         console.log(`[Account Deletion] Deleting data for user: ${userId}`);
 
-        // 1. Delete saved codes
+        for (const kind of ['codes', 'shares', 'projects', 'assets']) await store[kind].removeOfUser(userId);
         await codes.deleteMany({ userId: userId.toString() });
-
-        // 2. Delete shared codes
         await sharedCodes.deleteMany({ userId: userId.toString() });
 
-        // 3. Delete frontend projects (files from filesystem)
-        const frontendProjectsPath = path.join(__dirname, 'frontend_projects', userId.toString());
-        if (fs.existsSync(frontendProjectsPath)) {
-            fs.rmSync(frontendProjectsPath, { recursive: true, force: true });
-            console.log(`[Account Deletion] Removed frontend projects directory: ${frontendProjectsPath}`);
-        }
-
-        // 4. Delete saved code files
-        const savedCodesPath = path.join(__dirname, 'saved_codes', userId.toString());
-        if (fs.existsSync(savedCodesPath)) {
-            fs.rmSync(savedCodesPath, { recursive: true, force: true });
-            console.log(`[Account Deletion] Removed saved codes directory: ${savedCodesPath}`);
-        }
-
-        // 5. Delete user account from database
+        // Then the account itself
         const deleteResult = await users.deleteOne({ _id: new ObjectId(userId) });
         console.log(`[Account Deletion] User record deleted: ${deleteResult.deletedCount}`);
 
@@ -1071,7 +928,7 @@ app.delete('/api/delete-account', authenticateToken, async (req, res) => {
 
 app.post('/forgot-password', passwordResetLimiter, async (req, res) => {
     try {
-        const { email } = req.body;
+        const email = String(req.body.email || '');
         const db = getDb();
         const users = db.collection('users');
         const passwordResets = db.collection('passwordResets');
@@ -1104,8 +961,7 @@ app.post('/forgot-password', passwordResetLimiter, async (req, res) => {
         try {
             await sendEmailViaPython('/send-reset-email', { to: email, resetLink });
             res.json({
-                message: 'Password reset email sent',
-                token
+                message: 'Password reset email sent'
             });
         } catch (emailError) {
             console.warn(`[API] Password reset email send failed: ${emailError.message}`);
@@ -1116,7 +972,6 @@ app.post('/forgot-password', passwordResetLimiter, async (req, res) => {
             console.log('==================================================\n');
             res.json({
                 message: 'Password reset link generated (Check server logs if using unverified Resend sandbox email!)',
-                token,
                 simulated: true
             });
         }
@@ -1133,7 +988,7 @@ app.post('/reset-password', async (req, res) => {
         const users = db.collection('users');
         const passwordResets = db.collection('passwordResets');
 
-        if (!email || !token || !newPassword) {
+        if (typeof email !== 'string' || typeof token !== 'string' || typeof newPassword !== 'string') {
             return res.status(400).json({ error: 'All fields are required' });
         }
 
@@ -1174,28 +1029,6 @@ app.post('/logout', authenticateToken, (req, res) => {
         message: 'Logout successful'
     });
 });
-
-function authMiddleware(req, res, next) {
-    const token = req.header('Authorization')?.replace('Bearer ', '');
-    if (!token) return res.status(401).json({ error: "No token provided" });
-    try {
-        const decoded = jwt.verify(token, 'your-secret-key');
-        req.user = decoded;
-        next();
-    } catch (err) {
-        res.status(401).json({ error: "Invalid token" });
-    }
-}
-
-const CODE_STORAGE_DIR = path.join(__dirname, "saved_codes");
-if (!fs.existsSync(CODE_STORAGE_DIR)) {
-    fs.mkdirSync(CODE_STORAGE_DIR);
-}
-
-const SHARE_STORAGE_DIR = path.join(__dirname, "shared_codes");
-if (!fs.existsSync(SHARE_STORAGE_DIR)) {
-    fs.mkdirSync(SHARE_STORAGE_DIR);
-}
 
 function autoInjectFlush(code, lang) {
     console.log('🔄 [DEBUG] Processing code for language:', lang);
@@ -1451,562 +1284,125 @@ function parseCompilerErrors(output, lang, fileName) {
     return errors;
 }
 
-app.post("/save-code", authenticateToken, (req, res) => {
-    const { code, lang, name } = req.body;
+// Answers with a readable message when the database cannot be reached
+const guarded = (work, message) => async (req, res) => {
+    try {
+        await work(req, res);
+    } catch (error) {
+        console.error(message, error);
+        if (!res.headersSent) res.status(500).json({ error: message });
+    }
+};
+const cleanName = (name) => String(name || '').trim().slice(0, 80);
+
+/** The record if it belongs to the person asking; otherwise the refusal has been sent */
+async function ownRecord(kind, req, res, what) {
+    const record = await store[kind].get(req.params.id);
+    if (!record) {
+        res.status(404).json({ error: `${what} not found` });
+        return null;
+    }
+    if (record.userId !== req.user.userId) {
+        res.status(403).json({ error: `This ${what.toLowerCase()} belongs to someone else` });
+        return null;
+    }
+    return record;
+}
+
+app.post("/save-code", authenticateToken, guarded(async (req, res) => {
+    const { code, lang, id } = req.body;
+    const name = cleanName(req.body.name);
     if (!code || !lang || !name) {
         return res.status(400).json({ error: "Code, language, and name are required!" });
     }
-
-    const id = uuidv4();
-    const filePath = path.join(CODE_STORAGE_DIR, `${id}.json`);
-
-    const codeData = {
-        id,
+    // Saving again under the same name replaces the earlier version
+    const before = id ? await store.codes.get(id) : null;
+    const mine = before && before.userId === req.user.userId ? before : null;
+    const record = await store.codes.put({
+        id: mine ? mine.id : uuidv4(),
         name,
         code,
         lang,
         userId: req.user.userId,
         userEmail: req.user.email,
-        createdAt: new Date()
-    };
-
-    fs.writeFileSync(filePath, JSON.stringify(codeData, null, 2), "utf8");
-    res.json({ id, name, lang });
-});
-
-app.get("/saved-codes", authenticateToken, (req, res) => {
-    fs.readdir(CODE_STORAGE_DIR, (err, files) => {
-        if (err) {
-            console.error("Error reading saved codes:", err);
-            return res.status(500).json({ error: "Failed to retrieve saved codes" });
-        }
-
-        const userCodes = files
-            .map(file => {
-                try {
-                    const filePath = path.join(CODE_STORAGE_DIR, file);
-                    const fileData = JSON.parse(fs.readFileSync(filePath, "utf8"));
-
-                    if (fileData.userId === req.user.userId) {
-                        return {
-                            id: fileData.id,
-                            name: fileData.name,
-                            lang: fileData.lang,
-                            createdAt: fileData.createdAt
-                        };
-                    }
-                    return null;
-                } catch (error) {
-                    console.error(`Error processing file ${file}:`, error);
-                    return null;
-                }
-            })
-            .filter(code => code !== null)
-            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-
-        res.json(userCodes);
+        createdAt: mine ? mine.createdAt : new Date(),
+        updatedAt: new Date()
     });
-});
+    res.json({ id: record.id, name, lang });
+}, "Failed to save the code"));
 
-app.get("/get-code/:id", authenticateToken, (req, res) => {
-    const { id } = req.params;
-    const filePath = path.join(CODE_STORAGE_DIR, `${id}.json`);
+app.get("/saved-codes", authenticateToken, guarded(async (req, res) => {
+    const codes = await store.codes.ofUser(req.user.userId);
+    res.json(codes.map(({ id, name, lang, createdAt, updatedAt }) => ({ id, name, lang, createdAt, updatedAt })));
+}, "Failed to retrieve saved codes"));
 
-    if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ error: "Code not found" });
-    }
+app.get("/get-code/:id", authenticateToken, guarded(async (req, res) => {
+    const record = await ownRecord('codes', req, res, 'Code');
+    if (record) res.json(record);
+}, "Failed to load code"));
 
-    try {
-        const fileData = JSON.parse(fs.readFileSync(filePath, "utf8"));
-        if (fileData.userId !== req.user.userId) {
-            return res.status(403).json({ error: "Unauthorized to access this code" });
-        }
-        res.json(fileData);
-    } catch (error) {
-        console.error("Error reading code file:", error);
-        res.status(500).json({ error: 'Failed to load code' });
-    }
-});
+app.delete('/delete-code/:id', authenticateToken, guarded(async (req, res) => {
+    const record = await ownRecord('codes', req, res, 'Code');
+    if (!record) return;
+    await store.codes.remove(record.id);
+    res.json({ success: true, message: "Code deleted successfully" });
+}, "Failed to delete code"));
 
-app.delete('/delete-code/:id', authenticateToken, (req, res) => {
-    const { id } = req.params;
-    const filePath = path.join(CODE_STORAGE_DIR, `${id}.json`);
+app.put('/rename-code/:id', authenticateToken, guarded(async (req, res) => {
+    const name = cleanName(req.body.name);
+    if (!name) return res.status(400).json({ error: "Name is required" });
+    const record = await ownRecord('codes', req, res, 'Code');
+    if (!record) return;
+    await store.codes.put({ ...record, name, updatedAt: new Date() });
+    res.json({ success: true, message: "Code renamed successfully", name });
+}, "Failed to rename code"));
 
-    if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ error: "Code not found" });
-    }
+const originOf = (req) => `${req.protocol}://${req.headers.host}`;
 
-    try {
-        const fileData = JSON.parse(fs.readFileSync(filePath, "utf8"));
-        if (fileData.userId !== req.user.userId) {
-            return res.status(403).json({ error: "Unauthorized to delete this code" });
-        }
-
-        fs.unlinkSync(filePath);
-        res.json({ success: true, message: "Code deleted successfully" });
-    } catch (error) {
-        console.error("Error deleting code:", error);
-        res.status(500).json({ error: "Failed to delete code" });
-    }
-});
-
-app.put('/rename-code/:id', authenticateToken, (req, res) => {
-    const { id } = req.params;
-    const { name } = req.body;
-    const filePath = path.join(CODE_STORAGE_DIR, `${id}.json`);
-
-    if (!name) {
-        return res.status(400).json({ error: "Name is required" });
-    }
-
-    if (!fs.existsSync(filePath)) {
-        return res.status(404).json({ error: "Code not found" });
-    }
-
-    try {
-        const fileData = JSON.parse(fs.readFileSync(filePath, "utf8"));
-        if (fileData.userId !== req.user.userId) {
-            return res.status(403).json({ error: "Unauthorized to rename this code" });
-        }
-
-        fileData.name = name;
-        fileData.updatedAt = new Date();
-        fs.writeFileSync(filePath, JSON.stringify(fileData, null, 2), "utf8");
-
-        res.json({ success: true, message: "Code renamed successfully", name });
-    } catch (error) {
-        console.error("Error renaming code:", error);
-        res.status(500).json({ error: "Failed to rename code" });
-    }
-});
-
-app.post('/api/frontend/save', authenticateToken, async (req, res) => {
-    try {
-        const { name, files, assets, structure, deploymentHTML } = req.body;
-        const projectId = uuidv4();
-
-        const projectData = {
-            id: projectId,
-            name: name || 'Untitled Project',
-            files: files || {},
-            assets: assets || [],
-            structure: structure || {},
-            userId: req.user.userId,
-            userEmail: req.user.email,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-            deploymentHTML: deploymentHTML || generateDeployedHTML({
-                name: name || 'Untitled Project',
-                files: files || {},
-                assets: assets || []
-            }, req)
-        };
-
-        // Save to file system
-        const projectPath = path.join(FRONTEND_STORAGE_DIR, `${projectId}.json`);
-        fs.writeFileSync(projectPath, JSON.stringify(projectData, null, 2));
-
-        res.json({
-            success: true,
-            projectId,
-            // Trailing slash ensures relative links stay within this project's namespace
-            shareUrl: `http://${req.headers.host}/frontend/${projectId}/`,
-            message: 'Project saved successfully'
-        });
-    } catch (error) {
-        console.error('Error saving frontend project:', error);
-        res.status(500).json({ error: 'Failed to save project' });
-    }
-});
-
-// Route to migrate legacy projects to have user IDs
-app.post('/api/frontend/migrate-projects', authenticateToken, async (req, res) => {
-    try {
-        const files = fs.readdirSync(FRONTEND_STORAGE_DIR);
-        let migratedCount = 0;
-
-        files.filter(file => file.endsWith('.json')).forEach(file => {
-            try {
-                const filePath = path.join(FRONTEND_STORAGE_DIR, file);
-                const projectData = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-
-                // If project has no userId, add it
-                if (!projectData.userId) {
-                    projectData.userId = req.user.userId;
-                    projectData.userEmail = req.user.email;
-                    projectData.updatedAt = new Date();
-
-                    fs.writeFileSync(filePath, JSON.stringify(projectData, null, 2));
-                    migratedCount++;
-                    console.log(`Migrated project: ${projectData.name}`);
-                }
-            } catch (error) {
-                console.error(`Error migrating project file ${file}:`, error);
-            }
-        });
-
-        res.json({
-            success: true,
-            message: `Migrated ${migratedCount} projects`,
-            migratedCount: migratedCount
-        });
-    } catch (error) {
-        console.error('Error migrating projects:', error);
-        res.status(500).json({ error: 'Failed to migrate projects' });
-    }
-});
-
-// Health check for frontend projects
-app.get('/api/frontend/health', (req, res) => {
-    try {
-        const files = fs.readdirSync(FRONTEND_STORAGE_DIR);
-        const jsonFiles = files.filter(file => file.endsWith('.json'));
-
-        const projects = jsonFiles.map(file => {
-            try {
-                const filePath = path.join(FRONTEND_STORAGE_DIR, file);
-                const projectData = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-                return {
-                    id: projectData.id,
-                    name: projectData.name,
-                    hasFiles: !!projectData.files,
-                    hasAssets: !!(projectData.assets && projectData.assets.length > 0),
-                    fileSize: fs.statSync(filePath).size,
-                    isValid: true
-                };
-            } catch (error) {
-                return { fileName: file, isValid: false, error: error.message };
-            }
-        });
-
-        res.json({
-            status: 'healthy',
-            totalProjects: jsonFiles.length,
-            storagePath: FRONTEND_STORAGE_DIR,
-            projects: projects
-        });
-    } catch (error) {
-        res.status(500).json({
-            status: 'error',
-            error: error.message
-        });
-    }
-});
-
-// Update the project loading route to handle both authenticated and public access
-app.get('/api/frontend/project/:id', async (req, res) => {
-    try {
-        const projectId = req.params.id;
-
-        // Safety check for invalid project IDs
-        if (!projectId || projectId.includes('..') || projectId.endsWith('.js') || projectId.endsWith('.css') || projectId.endsWith('.html')) {
-            return res.status(400).json({ error: 'Invalid project ID' });
-        }
-
-        const projectPath = path.join(FRONTEND_STORAGE_DIR, `${projectId}.json`);
-
-        if (!fs.existsSync(projectPath)) {
-            return res.status(404).json({ error: 'Project not found' });
-        }
-
-        const projectData = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
-
-        console.log(`[DEBUG] Loading project ${projectId} - public access allowed`);
-
-        res.json(projectData);
-    } catch (error) {
-        console.error('Error loading project:', error);
-        res.status(500).json({ error: 'Failed to load project' });
-    }
-});
-
-app.put('/api/frontend/rename/:id', authenticateToken, async (req, res) => {
-    try {
-        const projectId = req.params.id;
-        const { name } = req.body;
-
-        if (!name) {
-            return res.status(400).json({ error: 'Name is required' });
-        }
-
-        const projectPath = path.join(FRONTEND_STORAGE_DIR, `${projectId}.json`);
-
-        if (!fs.existsSync(projectPath)) {
-            return res.status(404).json({ error: 'Project not found' });
-        }
-
-        const projectData = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
-
-        // Verify ownership
-        if (projectData.userId && projectData.userId !== req.user.userId) {
-            return res.status(403).json({ error: 'Unauthorized to rename this project' });
-        }
-
-        projectData.name = name;
-        projectData.updatedAt = new Date();
-
-        // Re-generate deployment HTML with new name
-        projectData.deploymentHTML = generateDeployedHTML(projectData, req);
-
-        fs.writeFileSync(projectPath, JSON.stringify(projectData, null, 2), 'utf8');
-
-        res.json({ success: true, message: 'Project renamed successfully', name });
-    } catch (error) {
-        console.error('Error renaming frontend project:', error);
-        res.status(500).json({ error: 'Failed to rename project' });
-    }
-});
-
-function replaceAssetPaths(content, assets, host) {
-    if (!content || !assets || assets.length === 0) return content;
-    let processed = content;
-    const sortedAssets = [...assets].sort((a, b) => (b.filename || '').length - (a.filename || '').length);
-    sortedAssets.forEach(asset => {
-        if (!asset.filename) return;
-        const fileName = asset.filename;
-        const assetUrl = asset.url.startsWith('http') ? asset.url : `http://${host}${asset.url}`;
-        const escapedName = fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        processed = processed.replace(new RegExp(`(src|href|action)\\s*=\\s*["']${escapedName}["']`, 'gi'), `$1="${assetUrl}"`);
-        processed = processed.replace(new RegExp(`url\\s*\\(\\s*["']?${escapedName}["']?\\s*\\)`, 'gi'), `url("${assetUrl}")`);
-        processed = processed.replace(new RegExp(`@import\\s+["']${escapedName}["']`, 'gi'), `@import "${assetUrl}"`);
+app.post('/api/frontend/save', authenticateToken, guarded(async (req, res) => {
+    const { files, assets, structure, id } = req.body;
+    const name = cleanName(req.body.name) || 'Untitled Project';
+    const before = id ? await store.projects.get(id) : null;
+    const mine = before && before.userId === req.user.userId ? before : null;
+    const project = await store.projects.put({
+        id: mine ? mine.id : uuidv4(),
+        name,
+        files: files || {},
+        assets: assets || [],
+        structure: structure || {},
+        userId: req.user.userId,
+        userEmail: req.user.email,
+        createdAt: mine ? mine.createdAt : new Date(),
+        updatedAt: new Date()
     });
-    return processed;
-}
+    res.json({
+        success: true,
+        projectId: project.id,
+        // The slash at the end keeps relative links inside this project
+        shareUrl: `${originOf(req)}/frontend/${project.id}/`,
+        message: 'Project saved successfully'
+    });
+}, 'Failed to save project'));
 
-function generateDeployedHTML(projectData, req = null, requestedFile = 'index.html') {
-    // If exact deploymentHTML exists for this specific path, we could use it (but usually we re-generate)
+// Anyone with the link may read a project, but not who made it
+app.get('/api/frontend/project/:id', guarded(async (req, res) => {
+    const project = await store.projects.get(req.params.id);
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    const { userEmail, userId, deploymentHTML, ...open } = project;
+    res.json(open);
+}, 'Failed to load project'));
 
-    console.log(`[DEBUG] Generating deployment HTML for: ${requestedFile}`);
+app.put('/api/frontend/rename/:id', authenticateToken, guarded(async (req, res) => {
+    const name = cleanName(req.body.name);
+    if (!name) return res.status(400).json({ error: 'Name is required' });
+    const project = await ownRecord('projects', req, res, 'Project');
+    if (!project) return;
+    await store.projects.put({ ...project, name, updatedAt: new Date() });
+    res.json({ success: true, message: 'Project renamed successfully', name });
+}, 'Failed to rename project'));
 
-    const { files, name, assets } = projectData;
-    const host = req ? req.headers.host : 'localhost:3000';
-
-    const safeFiles = files || { html: {}, css: {}, js: {} };
-    const htmlFiles = safeFiles.html || {};
-    const cssFiles = safeFiles.css || {};
-    const jsFiles = safeFiles.js || {};
-
-    // Choose the HTML content
-    let htmlContent = '';
-    if (htmlFiles[requestedFile]) {
-        htmlContent = replaceAssetPaths(htmlFiles[requestedFile], assets, host);
-    } else {
-        // Fallback to first available if requested doesn't exist
-        const firstHtml = Object.keys(htmlFiles)[0];
-        htmlContent = firstHtml ? replaceAssetPaths(htmlFiles[firstHtml], assets, host) : '<h1>Page Not Found</h1>';
-    }
-
-    const cssContent = replaceAssetPaths(Object.entries(cssFiles).map(([name, content]) =>
-        `/* ${name} */\n${content || ''}`
-    ).join('\n\n'), assets, host);
-
-    const jsContent = Object.entries(jsFiles).map(([name, content]) =>
-        `// ${name}\n${content || ''}`
-    ).join('\n\n');
-
-    // Generate asset references (for fonts, etc.)
-    const assetLinks = (assets || []).map(asset => {
-        if (/\.(woff|woff2|ttf|otf)$/i.test(asset.filename)) {
-            const baseUrl = req ? `http://${req.headers.host}` : '';
-            const assetUrl = asset.url.startsWith('http') ? asset.url : `${baseUrl}${asset.url}`;
-            return `<link rel="preload" href="${assetUrl}" as="font" type="${asset.mimetype || 'font/woff2'}" crossorigin>`;
-        }
-        return '';
-    }).filter(link => link).join('\n    ');
-
-    // Extract function names from JavaScript
-    const functionNames = extractFunctionNames(jsContent);
-
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${name || 'My Project'}</title>
-    ${assetLinks ? assetLinks : ''}
-    <style>
-        ${cssContent}
-    </style>
-</head>
-<body>
-    ${htmlContent}
-    <script>
-        // Execute user's JavaScript
-        (function() {
-            try {
-                ${jsContent}
-            } catch(error) {
-                console.error('JavaScript error:', error);
-            }
-        })();
-        
-        // Make functions global
-        ${functionNames.map(fn => `
-            try {
-                if (typeof ${fn} === 'function') {
-                    window.${fn} = ${fn};
-                }
-            } catch(e) {}
-        `).join('\n')}
-        
-        // Universal event handler
-        document.addEventListener('DOMContentLoaded', function() {
-            // Handle onclick events
-            document.addEventListener('click', function(e) {
-                if (e.target.hasAttribute('onclick')) {
-                    const handler = e.target.getAttribute('onclick');
-                    try {
-                        eval(handler);
-                    } catch(error) {
-                        console.error('onclick error:', error);
-                    }
-                }
-            });
-            
-            console.log('Project "${name || 'Untitled'}" loaded');
-        });
-    </script>
-</body>
-</html>`;
-}
-
-function extractFunctionNames(js) {
-    const functionNames = new Set();
-
-    // Match function declarations
-    const funcRegex = /function\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\(/g;
-    let match;
-    while ((match = funcRegex.exec(js)) !== null) {
-        functionNames.add(match[1]);
-    }
-
-    // Match arrow functions
-    const arrowRegex = /(?:const|let|var)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>/g;
-    while ((match = arrowRegex.exec(js)) !== null) {
-        functionNames.add(match[1]);
-    }
-
-    return Array.from(functionNames);
-}
-
-// Add this route to Api.js to handle individual file requests within projects
-app.get('/frontend-assets/:projectId/:filename', (req, res) => {
-    try {
-        const { projectId, filename } = req.params;
-
-        if (!projectId || !filename) {
-            return res.status(400).send('Invalid request');
-        }
-
-        const projectPath = path.join(FRONTEND_STORAGE_DIR, `${projectId}.json`);
-
-        if (!fs.existsSync(projectPath)) {
-            return res.status(404).send('Project not found');
-        }
-
-        const projectData = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
-        const fileExt = path.extname(filename).toLowerCase();
-
-        let fileContent = null;
-        let contentType = 'text/plain';
-
-        if (fileExt === '.css' && projectData.files?.css) {
-            fileContent = projectData.files.css[filename];
-            contentType = 'text/css';
-        } else if (fileExt === '.js' && projectData.files?.js) {
-            fileContent = projectData.files.js[filename];
-            contentType = 'application/javascript';
-        } else if (fileExt === '.html' && projectData.files?.html) {
-            fileContent = projectData.files.html[filename];
-            contentType = 'text/html';
-        }
-
-        if (fileContent) {
-            res.setHeader('Content-Type', contentType);
-            res.send(fileContent);
-        } else {
-            res.status(404).send('File not found in project');
-        }
-
-    } catch (error) {
-        console.error('Error serving project file:', error);
-        res.status(500).send('Error loading file');
-    }
-});
-
-// Handle requests for individual project files AND assets (images, fonts)
-app.get('/frontend/:projectId/:filename', (req, res) => {
-    try {
-        const { projectId, filename } = req.params;
-        const decodedFilename = decodeURIComponent(filename);
-
-        // Safety check
-        if (projectId.endsWith('.js') || projectId.endsWith('.css') || projectId.endsWith('.html')) {
-            return res.status(404).send('Invalid project ID');
-        }
-
-        const projectPath = path.join(FRONTEND_STORAGE_DIR, `${projectId}.json`);
-
-        if (!fs.existsSync(projectPath)) {
-            return res.status(404).send('Project not found');
-        }
-
-        const projectData = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
-
-        // Check if the requested file exists in the project (HTML, CSS, JS)
-        const fileExt = path.extname(decodedFilename).toLowerCase();
-        const fileType = fileExt === '.html' ? 'html' :
-            fileExt === '.css' ? 'css' :
-                fileExt === '.js' ? 'js' : null;
-
-        if (fileType && projectData.files && projectData.files[fileType]) {
-            const fileContent = projectData.files[fileType][decodedFilename];
-            if (fileContent) {
-                const contentType = {
-                    '.html': 'text/html',
-                    '.css': 'text/css',
-                    '.js': 'application/javascript'
-                }[fileExt] || 'text/plain';
-
-                res.setHeader('Content-Type', contentType);
-                return res.send(fileContent);
-            }
-        }
-
-        // Check if it's an asset (image, font, etc.) - serve from project's uploaded assets
-        const assets = projectData.assets || [];
-        const asset = assets.find(a =>
-            a.filename === decodedFilename ||
-            a.filename === filename ||
-            decodeURIComponent(a.filename) === decodedFilename
-        );
-
-        if (asset && asset.id) {
-            const assetFiles = fs.existsSync(ASSETS_STORAGE_DIR)
-                ? fs.readdirSync(ASSETS_STORAGE_DIR)
-                : [];
-            const assetFile = assetFiles.find(f => f.startsWith(asset.id));
-
-            if (assetFile) {
-                const filePath = path.join(ASSETS_STORAGE_DIR, assetFile);
-                const ext = path.extname(assetFile).toLowerCase();
-                const contentTypeMap = {
-                    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
-                    '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp',
-                    '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf'
-                };
-                res.setHeader('Content-Type', contentTypeMap[ext] || 'application/octet-stream');
-                return res.sendFile(path.resolve(filePath));
-            }
-        }
-
-        res.status(404).send('File not found in project');
-
-    } catch (error) {
-        console.error('Error serving project file:', error);
-        res.status(500).send('Error loading file');
-    }
-});
+// The same builder as the playground's live preview
+const pageBuilder = import('./shared/build-page.mjs');
 
 // Asset upload endpoint - using busboy for multipart/form-data parsing
 app.post('/api/frontend/upload-assets', authenticateToken, (req, res) => {
@@ -2020,76 +1416,43 @@ app.post('/api/frontend/upload-assets', authenticateToken, (req, res) => {
             });
         }
 
-        const uploadedAssets = [];
+        const refused = [];
         const bb = busboy({ headers: req.headers, limits: { fileSize: 10 * 1024 * 1024 } });
         let fileCount = 0;
         const maxFiles = 10;
-        let finished = false;
 
-        bb.on('file', (name, file, info) => {
-            if (fileCount >= maxFiles) {
+        const saving = [];
+        bb.on('file', (field, file, info) => {
+            const { filename, mimeType } = info;
+            // Pictures and fonts only: anything else could be a page that runs on this address
+            const type = store.assets.typeOf(filename || '');
+            if (fileCount >= maxFiles || !type) {
+                refused.push(filename);
                 file.resume();
                 return;
             }
-
-            const { filename, encoding, mimeType } = info;
-            const assetId = uuidv4();
-            const fileExt = path.extname(filename);
-            const newFileName = `${assetId}${fileExt}`;
-            const newFilePath = path.join(ASSETS_STORAGE_DIR, newFileName);
-            const writeStream = fs.createWriteStream(newFilePath);
-            let fileSize = 0;
-
-            file.on('data', (data) => {
-                fileSize += data.length;
-                if (fileSize > 10 * 1024 * 1024) {
-                    writeStream.destroy();
-                    try {
-                        if (fs.existsSync(newFilePath)) {
-                            fs.unlinkSync(newFilePath);
-                        }
-                    } catch (e) { }
-                    return;
-                }
-                writeStream.write(data);
-            });
-
+            fileCount++;
+            const parts = [];
+            file.on('data', (data) => parts.push(data));
             file.on('end', () => {
-                writeStream.end();
-                fileCount++;
-                uploadedAssets.push({
-                    id: assetId,
-                    filename: filename,
-                    size: fileSize,
-                    mimetype: mimeType,
-                    url: `/api/frontend/asset/${assetId}`,
-                    uploadedAt: new Date()
-                });
-
-                // Send response when all files are processed
-                if (finished && uploadedAssets.length > 0 && !res.headersSent) {
-                    res.json({ success: true, assets: uploadedAssets });
-                }
-            });
-
-            file.on('error', (err) => {
-                console.error('File stream error:', err);
-                writeStream.destroy();
-                try {
-                    if (fs.existsSync(newFilePath)) {
-                        fs.unlinkSync(newFilePath);
-                    }
-                } catch (e) { }
+                if (file.truncated) return refused.push(filename);
+                const data = Buffer.concat(parts);
+                const id = uuidv4();
+                saving.push(store.assets.put(id, { type, userId: String(req.user.userId), name: filename, data }).then(() => ({
+                    id, filename, size: data.length, mimetype: mimeType, url: `/api/frontend/asset/${id}`, uploadedAt: new Date()
+                })));
             });
         });
 
-        bb.on('finish', () => {
-            finished = true;
-            if (uploadedAssets.length === 0 && !res.headersSent) {
-                return res.status(400).json({ error: 'No files uploaded' });
-            }
-            if (uploadedAssets.length > 0 && !res.headersSent) {
-                res.json({ success: true, assets: uploadedAssets });
+        bb.on('close', async () => {
+            try {
+                const saved = await Promise.all(saving);
+                if (res.headersSent) return;
+                if (!saved.length) return res.status(400).json({ error: 'Nothing was uploaded. Use images or fonts of up to 10 MB each.' });
+                res.json({ success: true, assets: saved, refused });
+            } catch (error) {
+                console.error('Asset upload error:', error);
+                if (!res.headersSent) res.status(500).json({ error: 'Failed to store the files' });
             }
         });
 
@@ -2109,116 +1472,57 @@ app.post('/api/frontend/upload-assets', authenticateToken, (req, res) => {
     }
 });
 
-// Serve asset files
-app.get('/api/frontend/asset/:assetId', (req, res) => {
+const sendAsset = (res, asset) => {
+    res.setHeader('Content-Type', asset.type);
+    // An SVG opened by itself must not run scripts here
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(asset.data);
+};
+const sendProblem = (res, status, text) => res.status(status).type('text').send(text);
+
+app.get('/api/frontend/asset/:assetId', async (req, res) => {
     try {
-        const assetId = req.params.assetId;
-        const files = fs.readdirSync(ASSETS_STORAGE_DIR);
-        const assetFile = files.find(f => f.startsWith(assetId));
-
-        if (!assetFile) {
-            return res.status(404).send('Asset not found');
-        }
-
-        const filePath = path.join(ASSETS_STORAGE_DIR, assetFile);
-        const ext = path.extname(assetFile).toLowerCase();
-
-        // Set appropriate content type
-        const contentTypeMap = {
-            '.jpg': 'image/jpeg',
-            '.jpeg': 'image/jpeg',
-            '.png': 'image/png',
-            '.gif': 'image/gif',
-            '.svg': 'image/svg+xml',
-            '.webp': 'image/webp',
-            '.woff': 'font/woff',
-            '.woff2': 'font/woff2',
-            '.ttf': 'font/ttf',
-            '.otf': 'font/otf'
-        };
-
-        const contentType = contentTypeMap[ext] || 'application/octet-stream';
-        res.setHeader('Content-Type', contentType);
-        res.sendFile(path.resolve(filePath));
+        const asset = await store.assets.get(req.params.assetId);
+        return asset ? sendAsset(res, asset) : sendProblem(res, 404, 'Asset not found');
     } catch (error) {
         console.error('Error serving asset:', error);
-        res.status(500).send('Error loading asset');
+        return sendProblem(res, 500, 'Error loading asset');
     }
 });
 
-// Delete asset endpoint
-app.delete('/api/frontend/asset/:assetId', authenticateToken, async (req, res) => {
+app.delete('/api/frontend/asset/:assetId', authenticateToken, guarded(async (req, res) => {
+    const asset = await store.assets.get(req.params.assetId);
+    if (!asset) return res.status(404).json({ error: 'Asset not found' });
+    if (asset.userId !== String(req.user.userId)) return res.status(403).json({ error: 'This file belongs to someone else' });
+    await store.assets.remove(req.params.assetId);
+    res.json({ success: true, message: 'Asset deleted' });
+}, 'Failed to delete asset'));
+
+// A saved web project, page by page, with its styles, scripts, pictures and fonts
+app.get('/frontend/:id/:fileName(*)?', async (req, res) => {
     try {
-        const assetId = req.params.assetId;
-        const files = fs.readdirSync(ASSETS_STORAGE_DIR);
-        const assetFile = files.find(f => f.startsWith(assetId));
+        const project = await store.projects.get(req.params.id);
+        if (!project) return sendProblem(res, 404, 'Project not found');
+        const { buildPage, findPage } = await pageBuilder;
+        const wanted = req.params.fileName || '';
+        const kind = wanted.endsWith('.js') ? 'js' : wanted.endsWith('.css') ? 'css' : 'html';
+        const file = wanted ? project.files?.[kind]?.[wanted] : undefined;
+        const page = findPage(project.files, wanted);
 
-        if (!assetFile) {
-            return res.status(404).json({ error: 'Asset not found' });
+        if (kind !== 'html' && file !== undefined) return res.type(kind).send(file);
+        if (!page) {
+            const asset = (project.assets || []).find((a) => a.filename === wanted);
+            const found = asset && await store.assets.get(asset.id);
+            return found ? sendAsset(res, found) : sendProblem(res, 404, 'File not found in project');
         }
-
-        const filePath = path.join(ASSETS_STORAGE_DIR, assetFile);
-        fs.unlinkSync(filePath);
-
-        res.json({ success: true, message: 'Asset deleted' });
-    } catch (error) {
-        console.error('Error deleting asset:', error);
-        res.status(500).json({ error: 'Failed to delete asset' });
-    }
-});
-
-app.get('/frontend/:id/:fileName(*)?', (req, res) => {
-    try {
-        const projectId = req.params.id;
-        const requestedFile = req.params.fileName || 'index.html';
-
-        // Check if project exists
-        const projectPath = path.join(FRONTEND_STORAGE_DIR, `${projectId}.json`);
-        if (!fs.existsSync(projectPath)) {
-            return res.status(404).send('Project not found');
-        }
-
-        const projectData = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
-        const { files } = projectData;
-
-        // Determine content type
-        let contentType = 'text/html';
-        let fileCategory = 'html';
-
-        if (requestedFile.endsWith('.js')) {
-            contentType = 'application/javascript';
-            fileCategory = 'js';
-        } else if (requestedFile.endsWith('.css')) {
-            contentType = 'text/css';
-            fileCategory = 'css';
-        }
-
-        // Search for the file in the project
-        const categoryFiles = files?.[fileCategory] || {};
-        const fileContent = categoryFiles[requestedFile];
-
-        if (fileContent !== undefined) {
-            res.setHeader('Content-Type', contentType);
-            if (fileCategory === 'html') {
-                const finalHTML = generateDeployedHTML(projectData, req, requestedFile);
-                return res.send(finalHTML);
-            }
-            return res.send(fileContent);
-        }
-
-        // If specific file was requested but not found
-        if (req.params.fileName && req.params.fileName !== '/') {
-            return res.status(404).send('File not found in project');
-        }
-
-        // Fallback to entry point
-        const entryHTML = generateDeployedHTML(projectData, req, 'index.html');
-        res.setHeader('Content-Type', 'text/html');
-        res.send(entryHTML);
-
+        // People's own pages run apart from CodeStream, so none of them can read a visitor's login
+        res.setHeader('Content-Security-Policy', "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads");
+        return res.type('html').send(buildPage(project, page, { origin: originOf(req) }));
     } catch (error) {
         console.error('Error serving project:', error);
-        res.status(500).send('Error loading project');
+        return sendProblem(res, 500, 'Error loading project');
     }
 });
 
@@ -2232,238 +1536,47 @@ app.get('/health', (req, res) => {
     });
 });
 
-// Update the projects route to be more permissive
-app.get('/api/frontend/projects', async (req, res) => {
-    try {
-        const token = req.headers.authorization?.replace('Bearer ', '');
-        let userId = null;
+app.get('/api/frontend/projects', authenticateToken, guarded(async (req, res) => {
+    const projects = await store.projects.ofUser(req.user.userId);
+    res.json(projects.map((p) => ({
+        id: p.id,
+        name: p.name,
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt,
+        shareUrl: `${originOf(req)}/frontend/${p.id}/`,
+        fileCount: Object.values(p.files || {}).reduce((n, group) => n + Object.keys(group || {}).length, 0),
+        assetCount: (p.assets || []).length
+    })));
+}, 'Failed to load projects'));
 
-        // If user is authenticated, get their ID
-        if (token) {
-            try {
-                const decoded = jwt.verify(token, process.env.JWT_SECRET);
-                userId = decoded.userId;
-            } catch (err) {
-                console.log('Invalid token, returning public projects only');
-            }
-        }
+app.delete('/api/frontend/project/:id', authenticateToken, guarded(async (req, res) => {
+    const project = await ownRecord('projects', req, res, 'Project');
+    if (!project) return;
+    await store.projects.remove(project.id);
+    res.json({ success: true, message: 'Project deleted successfully' });
+}, 'Failed to delete project'));
 
-        const files = fs.readdirSync(FRONTEND_STORAGE_DIR);
-        const userProjects = [];
+app.post('/share-code/:id', authenticateToken, guarded(async (req, res) => {
+    const record = await ownRecord('codes', req, res, 'Code');
+    if (!record) return;
+    const shareId = uuidv4();
+    const created = new Date().toISOString();
+    await store.shares.put({ id: shareId, code: record.code, lang: record.lang, name: record.name, userId: record.userId, created });
+    res.json({ shareId, created });
+}, 'Failed to share code'));
 
-        files.filter(file => file.endsWith('.json')).forEach(file => {
-            try {
-                const filePath = path.join(FRONTEND_STORAGE_DIR, file);
-                const projectData = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-
-                // Show project if:
-                // 1. It has no userId (legacy project)
-                // 2. It belongs to the current user
-                // 3. Or if no user is logged in, show legacy projects only
-                const isLegacyProject = !projectData.userId;
-                const isUserProject = userId && projectData.userId === userId;
-
-                if (isLegacyProject || isUserProject) {
-                    userProjects.push({
-                        id: projectData.id,
-                        name: projectData.name,
-                        createdAt: projectData.createdAt,
-                        updatedAt: projectData.updatedAt,
-                        shareUrl: `http://${req.headers.host}/frontend/${projectData.id}/`,
-                        fileCount: Object.keys(projectData.files || {}).reduce((acc, key) =>
-                            acc + Object.keys(projectData.files[key] || {}).length, 0),
-                        assetCount: (projectData.assets || []).length,
-                        isLegacy: isLegacyProject
-                    });
-                }
-            } catch (error) {
-                console.error(`Error processing project file ${file}:`, error);
-            }
-        });
-
-        // Sort by update date (newest first)
-        userProjects.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
-
-        res.json(userProjects);
-    } catch (error) {
-        console.error('Error loading projects:', error);
-        res.status(500).json({ error: 'Failed to load projects' });
-    }
+app.get('/shared/:shareId', async (req, res) => {
+    const share = await store.shares.get(req.params.shareId).catch(() => null);
+    sendSite(res, share ? 200 : 404);
 });
 
-// Delete frontend project
-app.delete('/api/frontend/project/:id', authenticateToken, async (req, res) => {
-    try {
-        const projectId = req.params.id;
-        const projectPath = path.join(FRONTEND_STORAGE_DIR, `${projectId}.json`);
+app.get('/shared-data/:shareId', guarded(async (req, res) => {
+    const share = await store.shares.get(req.params.shareId);
+    if (!share) return res.status(404).json({ error: 'Shared code not found' });
+    res.json({ code: share.code, lang: share.lang, name: share.name || 'Untitled', created: share.created, shareId: share.id });
+}, 'Error loading shared code'));
 
-        if (!fs.existsSync(projectPath)) {
-            return res.status(404).json({ error: 'Project not found' });
-        }
-
-        // Verify ownership with legacy project support
-        const projectData = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
-        if (projectData.userId && projectData.userId !== req.user.userId) {
-            return res.status(403).json({ error: 'Access denied' });
-        }
-
-        // Delete the project file
-        fs.unlinkSync(projectPath);
-
-        res.json({
-            success: true,
-            message: 'Project deleted successfully'
-        });
-
-    } catch (error) {
-        console.error('Error deleting project:', error);
-        res.status(500).json({ error: 'Failed to delete project' });
-    }
-});
-
-// Add this debug route to list all projects
-app.get('/api/debug/projects', (req, res) => {
-    try {
-        const files = fs.readdirSync(FRONTEND_STORAGE_DIR);
-        const projects = files
-            .filter(file => file.endsWith('.json'))
-            .map(file => {
-                try {
-                    const filePath = path.join(FRONTEND_STORAGE_DIR, file);
-                    const projectData = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-                    return {
-                        id: projectData.id,
-                        name: projectData.name,
-                        fileName: file,
-                        files: projectData.files ? Object.keys(projectData.files) : 'No files',
-                        assets: projectData.assets ? projectData.assets.length : 0,
-                        userId: projectData.userId || 'No user ID'
-                    };
-                } catch (error) {
-                    return { fileName: file, error: error.message };
-                }
-            });
-
-        res.json({
-            totalProjects: projects.length,
-            storagePath: FRONTEND_STORAGE_DIR,
-            projects: projects
-        });
-    } catch (error) {
-        console.error('Error listing projects:', error);
-        res.status(500).json({ error: error.message });
-    }
-});
-
-app.post('/share-code/:id', (req, res) => {
-    const codeId = req.params.id;
-    console.log(`[DEBUG] Creating share for code ID: ${codeId}`);
-
-    const filePath = path.join(CODE_STORAGE_DIR, `${codeId}.json`);
-    console.log(`[DEBUG] Source file path: ${filePath}`);
-
-    if (!fs.existsSync(filePath)) {
-        console.log(`[DEBUG] Source file not found for code ID: ${codeId}`);
-        return res.status(404).json({ error: "Code not found" });
-    }
-
-    try {
-        const shareId = uuidv4();
-        const originalCode = JSON.parse(fs.readFileSync(filePath, "utf8"));
-        const sharePath = path.join(SHARE_STORAGE_DIR, `${shareId}.json`);
-
-        console.log(`[DEBUG] Creating shared file at: ${sharePath}`);
-        fs.writeFileSync(sharePath, JSON.stringify({
-            id: shareId,
-            code: originalCode.code,
-            lang: originalCode.lang,
-            name: originalCode.name,
-            created: new Date().toISOString()
-        }), "utf8");
-
-        console.log(`[DEBUG] Successfully created share ID: ${shareId}`);
-        res.json({
-            shareId,
-            created: new Date().toISOString()
-        });
-    } catch (error) {
-        console.error(`[ERROR] Sharing failed: ${error.message}`);
-        res.status(500).json({
-            error: "Failed to share code",
-            details: error.message
-        });
-    }
-});
-
-app.get("/shared/:shareId", (req, res) => {
-    const shareId = req.params.shareId;
-    console.log(`[DEBUG] Request received for share ID: ${shareId}`);
-
-    const sharePath = path.join(SHARE_STORAGE_DIR, `${shareId}.json`);
-    console.log(`[DEBUG] Looking for shared file at: ${sharePath}`);
-
-    if (!fs.existsSync(sharePath)) {
-        console.log(`[DEBUG] File not found for share ID: ${shareId}`);
-        return res.status(404).send(`
-            <html>
-                <body>
-                    <h1>Shared Code Not Found</h1>
-                    <p>The requested code either doesn't exist or has expired.</p>
-                    <p>Share ID: ${shareId}</p>
-                </body>
-            </html>
-        `);
-    }
-
-    try {
-        console.log(`[DEBUG] Serving shared code page for ID: ${shareId}`);
-        res.sendFile(path.join(__dirname, "public", "shared-code.html"));
-    } catch (error) {
-        console.error(`[ERROR] Failed to serve shared code page: ${error.message}`);
-        res.status(500).send("Internal server error");
-    }
-});
-
-app.get("/shared-data/:shareId", (req, res) => {
-    const shareId = req.params.shareId;
-    console.log(`[DEBUG] Data request for share ID: ${shareId}`);
-
-    const sharePath = path.join(SHARE_STORAGE_DIR, `${shareId}.json`);
-    console.log(`[DEBUG] Data file path: ${sharePath}`);
-
-    if (!fs.existsSync(sharePath)) {
-        console.log(`[DEBUG] Data file not found for share ID: ${shareId}`);
-        return res.status(404).json({
-            error: "Shared code not found",
-            shareId: shareId,
-            path: sharePath
-        });
-    }
-
-    try {
-        const fileContent = fs.readFileSync(sharePath, "utf8");
-        console.log(`[DEBUG] File content length: ${fileContent.length} bytes`);
-
-        const sharedCode = JSON.parse(fileContent);
-        console.log(`[DEBUG] Successfully parsed shared code for ID: ${shareId}`);
-
-        res.json({
-            code: sharedCode.code,
-            lang: sharedCode.lang,
-            name: sharedCode.name || "Anonymous",
-            shareId: shareId
-        });
-    } catch (error) {
-        console.error(`[ERROR] Failed to load shared code data: ${error.message}`);
-        res.status(500).json({
-            error: "Error loading shared code data",
-            details: error.message,
-            shareId: shareId
-        });
-    }
-});
-
-app.post('/admin-login', async (req, res) => {
+app.post('/admin-login', guessLimiter, async (req, res) => {
     const { username, password } = req.body;
 
     if (username === process.env.ADMIN_USERNAME &&
@@ -3102,11 +2215,11 @@ app.post('/api/ai/generate', async (req, res) => {
 
         const keysString = process.env.GROQ_API_KEYS || process.env.GROQ_API_KEY || '';
         if (!keysString) {
-            return res.status(500).json({ error: 'AI capabilities are not configured (Missing GROQ_API_KEY in .env)' });
+            return res.status(500).json({ error: 'The assistant is not set up on this server yet.' });
         }
         const keys = keysString.split(',').map(k => k.trim()).filter(k => k);
         if (keys.length === 0) {
-            return res.status(500).json({ error: 'AI capabilities are not configured (Missing GROQ_API_KEY in .env)' });
+            return res.status(500).json({ error: 'The assistant is not set up on this server yet.' });
         }
 
         let systemInstruction = "";
@@ -3253,7 +2366,7 @@ app.post('/api/ai/generate', async (req, res) => {
 });
 
 app.get('*', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'landing.html'));
+    sendSite(res, 404); // the page itself says that nothing is here
 });
 
 // Global exception handlers to prevent background promise/stream parsing errors from crashing Node

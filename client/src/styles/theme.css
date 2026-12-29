@@ -1,0 +1,166 @@
+/* The portfolio's colours, light and dark. Pages take their colours from here,
+   and code is coloured from the same few tones. */
+:root {
+  color-scheme: light;
+  --alabaster: #f4f2f8;
+  --ivory: #eae6f4;
+  --silver-light: #d6d3e4;
+  --silver: #b3aec2;
+  --silver-mid: #9691b1;
+  --gold-bright: #d4a95a;
+  --gold: #c99d54;
+  --gold-mid: #af8756;
+  --bronze: #8a6535;
+  --obsidian: #101115;
+
+  --bg: var(--alabaster);
+  --bg-2: var(--ivory);
+  --paper: #fbf9fe;
+  --ink: var(--obsidian);
+  --ink-2: rgba(16, 17, 21, 0.72);
+  --ink-3: rgba(16, 17, 21, 0.62);
+  --line: rgba(150, 145, 177, 0.38);
+  --line-strong: #9691b1;
+  --accent: var(--bronze); /* gold that is dark enough to read as text */
+  --glass: rgba(251, 249, 254, 0.72);
+  --bad: #9b2c22;
+  --bad-bg: rgba(155, 44, 34, 0.08);
+  --gold-fill: linear-gradient(145deg, #e4bd70, var(--gold) 60%, var(--gold-mid));
+  --c-key: #5c5590;
+  --c-str: #7a5a16;
+  --c-fn: #8a6535;
+  --c-num: #9b2c22;
+  --c-note: rgba(16, 17, 21, 0.6);
+  --edge: rgba(255, 255, 255, 0.85);
+  --out-sm: 2px 2px 6px rgba(150, 145, 177, 0.42), -2px -2px 5px #fff;
+  --out: 0 1px 2px rgba(150, 145, 177, 0.16), 0 14px 34px rgba(150, 145, 177, 0.28), inset 0 1px 0 #fff;
+  --in: inset 2px 2px 5px rgba(150, 145, 177, 0.42), inset -2px -2px 5px #fff;
+
+  --display: "Playfair Display Variable", Georgia, serif;
+  --sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --code: "JetBrains Mono Variable", Consolas, Menlo, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* The Projects room of the portfolio in the evening */
+:root.dark {
+  color-scheme: dark;
+  --bg: #1b1a24;
+  --bg-2: #23212d;
+  --paper: #2b2733;
+  --ink: #f1eef7;
+  --ink-2: rgba(241, 238, 247, 0.78);
+  --ink-3: rgba(241, 238, 247, 0.64);
+  --line: rgba(150, 145, 177, 0.26);
+  --line-strong: #7d789a;
+  --accent: var(--gold-bright);
+  --glass: rgba(43, 39, 51, 0.74);
+  --bad: #f0a79c;
+  --bad-bg: rgba(240, 167, 156, 0.1);
+  --c-key: #b9b2e0;
+  --c-str: #e4c88f;
+  --c-fn: #d4a95a;
+  --c-num: #eab5a6;
+  --c-note: rgba(241, 238, 247, 0.58);
+  --edge: rgba(255, 255, 255, 0.09);
+  --out-sm: 0 2px 6px rgba(0, 0, 0, 0.36);
+  --out: 0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 40px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --in: inset 1px 2px 5px rgba(0, 0, 0, 0.45);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; scrollbar-color: var(--silver) transparent; scrollbar-width: thin; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 1rem/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ul, ol, figure, pre { margin: 0; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.12; letter-spacing: -0.012em; text-wrap: balance; }
+h1 { font-size: clamp(2.5rem, 5.4vw, 4.6rem); }
+h2 { font-size: clamp(1.9rem, 3.6vw, 3rem); }
+h3 { font-size: 1.35rem; line-height: 1.25; }
+p { text-wrap: pretty; }
+a { color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+img, svg, canvas { display: block; max-width: 100%; }
+code, pre, kbd { font-family: var(--code); }
+::selection { background: rgba(212, 169, 90, 0.34); }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; border-radius: 6px; }
+[hidden] { display: none !important; }
+
+/* Lenis */
+html.lenis, html.lenis body { height: auto; }
+.lenis.lenis-smooth { scroll-behavior: auto !important; }
+.lenis.lenis-smooth [data-lenis-prevent] { overscroll-behavior: contain; }
+.lenis.lenis-stopped { overflow: clip; }
+
+.wrap { width: min(1180px, 100% - 3rem); margin-inline: auto; }
+.lead { font-size: 1.13rem; color: var(--ink-2); max-width: 56ch; }
+.link { color: var(--accent); text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.link:hover { text-decoration-thickness: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- Buttons ---- */
+.btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 0.55rem;
+  min-height: 46px; padding: 0.6rem 1.35rem; border: 1px solid var(--line-strong); border-radius: 999px;
+  background: var(--paper); color: var(--ink); font-weight: 600; font-size: 0.97rem; line-height: 1.2; text-decoration: none; white-space: nowrap;
+  transition: transform 0.35s var(--ease), box-shadow 0.35s var(--ease), background-color 0.2s, border-color 0.2s;
+}
+.btn svg { flex: none; transition: transform 0.35s var(--ease); }
+.btn:hover { box-shadow: var(--out-sm); transform: translateY(-1px); }
+.btn:active { transform: scale(0.97); transition-duration: 0.08s; }
+.btn.gold { border-color: transparent; background: var(--gold-fill); color: var(--obsidian); box-shadow: var(--out-sm); }
+.btn.gold:hover { box-shadow: 0 10px 24px rgba(201, 157, 84, 0.36); }
+.btn.gold:hover .nudge { transform: translateX(4px); }
+.btn.bad { border-color: var(--bad); color: var(--bad); background: transparent; }
+.btn.small { min-height: 36px; padding: 0.35rem 0.95rem; font-size: 0.88rem; }
+.btn.plain { border-color: transparent; background: transparent; }
+.btn:disabled { opacity: 0.62; cursor: default; transform: none; box-shadow: none; }
+.icon-btn {
+  display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border: 0; border-radius: 50%; background: transparent; color: var(--ink-2);
+  transition: background-color 0.2s, color 0.2s, transform 0.35s var(--ease);
+}
+.icon-btn:hover { background: rgba(150, 145, 177, 0.2); color: var(--ink); }
+.icon-btn:active { transform: scale(0.9); }
+
+/* ---- Fields: free-standing, as in the portfolio's Contact ---- */
+.field { display: grid; gap: 0.4rem; }
+.field > label, .field > .label { font-size: 0.9rem; font-weight: 600; }
+.field .hint { font-weight: 400; color: var(--ink-3); }
+.input {
+  width: 100%; min-height: 50px; padding: 0.75rem 1rem; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--paper);
+  box-shadow: var(--in); outline: 0; transition: border-color 0.2s, box-shadow 0.25s;
+}
+textarea.input { min-height: 132px; resize: vertical; line-height: 1.55; }
+.input::placeholder { color: var(--ink-3); }
+.input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(212, 169, 90, 0.28); }
+.input[aria-invalid="true"] { border-color: var(--bad); }
+.field .error { color: var(--bad); font-size: 0.88rem; }
+.with-eye { position: relative; }
+.with-eye .input { padding-right: 3.2rem; }
+.with-eye .icon-btn { position: absolute; right: 6px; top: 5px; }
+.note { padding: 0.8rem 1rem; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--paper); font-size: 0.95rem; }
+.note.bad { border-color: var(--bad); color: var(--bad); background: var(--bad-bg); }
+.note.good { border-color: var(--gold); }
+
+.sheet { background: var(--paper); border: 1px solid var(--edge); border-radius: 18px; box-shadow: var(--out); }
+
+/* ---- Pages open like windows ---- */
+::view-transition-group(root) { animation-duration: 0.46s; }
+::view-transition-old(root) { animation: page-back 0.34s cubic-bezier(0.4, 0, 1, 1) both; }
+::view-transition-new(root) { animation: page-open 0.5s var(--ease) both; }
+::view-transition { background: var(--bg-2); }
+@keyframes page-back { to { opacity: 0; transform: scale(0.985); } }
+@keyframes page-open { from { opacity: 0; transform: translateY(22px) scale(0.965); clip-path: inset(3% 4% round 22px); } to { opacity: 1; transform: none; clip-path: inset(0 round 0); } }
+.bar { view-transition-name: bar; }
+::view-transition-group(bar) { z-index: 5; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  ::view-transition-old(root), ::view-transition-new(root), ::view-transition-group(root) { animation: none !important; }
+}
+
+/* The 404 page burns away (lib/burn.js) */
+.burn-glow { position: fixed; inset: 0; z-index: 200; pointer-events: none; view-transition-name: glow; }
+.burning .bar { view-transition-name: none; }
+.burning::view-transition-old(root) { animation: none; z-index: 2; mix-blend-mode: normal; } .burning::view-transition-new(root) { animation: none; z-index: 1; mix-blend-mode: normal; }
+.burning::view-transition-group(root) { animation-duration: 1.3s; } .burning::view-transition-group(glow) { z-index: 9; } .burning::view-transition-image-pair(root) { isolation: auto; }

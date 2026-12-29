@@ -1,3 +1,12 @@
+# First the pages: React, built into plain files
+FROM node:22-bullseye-slim AS pages
+WORKDIR /app/client
+COPY client/package*.json ./
+RUN npm ci
+COPY client ./
+COPY shared ../shared
+RUN npm run build
+
 # Use a Node.js base image
 FROM node:18-bullseye
 
@@ -19,6 +28,7 @@ RUN npm install
 
 # Copy the rest of the application
 COPY . .
+COPY --from=pages /app/client/dist ./client/dist
 
 # Create temp directories and ensure they are writable
 RUN mkdir -p /tmp/compilex_temp saved_codes shared_codes frontend_projects frontend_assets \

@@ -1,0 +1,9 @@
+.profile { padding-top: 2.5rem; min-height: 80vh; }
+.profile header { display: flex; align-items: center; gap: 1.4rem; flex-wrap: wrap; } .profile header > div { flex: 1; min-width: 15rem; } .profile header h1 { font-size: clamp(2.2rem, 4.4vw, 3.4rem); } .profile header p { color: var(--ink-2); margin-top: 0.3rem; overflow-wrap: anywhere; }
+.profile header img, .face { width: 84px; height: 84px; border-radius: 50%; border: 3px solid var(--paper); box-shadow: var(--out); } .face { display: grid; place-items: center; background: var(--paper); color: var(--accent); }
+.folders { display: flex; flex-wrap: wrap; gap: 3rem; margin: 4rem 0 1.8rem; }
+.big-folder { display: grid; justify-items: start; gap: 0.1rem; border: 0; background: none; padding: 0; text-align: left; } .big-folder b { font: 600 1.3rem var(--display); margin-top: 0.9rem; } .big-folder .many { color: var(--ink-3); font-size: 0.93rem; min-height: 1.6em; }
+.big-folder:hover .case { transform: translateY(-5px); } .big-folder:hover .front { transform: rotateX(-14deg); }
+.inside { min-height: 120px; } .inside .files-grid { grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); }
+.goodbye { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.4rem; margin-top: 5rem; padding-top: 2rem; border-top: 1px solid var(--line); } .goodbye h2 { font-size: 1.4rem; } .goodbye p { color: var(--ink-2); max-width: 60ch; margin-top: 0.3rem; }
+@media (max-width: 560px) { .folders { gap: 1.4rem; } .big-folder .case { --s: 0.7 !important; } }

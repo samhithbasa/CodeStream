@@ -9,10 +9,10 @@ A powerful, full-featured online code editor and development environment that su
 ## 🚀 Features
 
 ### Multi-Language Code Editor
-- **Supported Languages**: C, C++, Java, Python, JavaScript
+- **Supported Languages**: C, C++, Java, Python (JavaScript runs in the web playground)
 - **Real-time Code Execution**: Run code directly in the browser with instant output
-- **Syntax Highlighting**: Monaco Editor integration for professional code editing
-- **Terminal Integration**: Built-in WebSocket-based terminal for interactive command execution
+- **Syntax Highlighting**: CodeMirror 6, with suggestions and error marks
+- **Terminal Integration**: WebSocket terminal for your program's input and output
 
 ### Frontend Playground
 - **Multi-file Support**: Create and manage HTML, CSS, and JavaScript files
@@ -51,9 +51,10 @@ A powerful, full-featured online code editor and development environment that su
 - **WebSocket (ws)** - Real-time terminal communication
 
 ### Frontend
-- **HTML5/CSS3** - Modern web standards
-- **JavaScript (ES6+)** - Client-side scripting
-- **Monaco Editor** - Code editor component
+- **React 19 + Vite** - Pages, each its own small download
+- **GSAP + Lenis** - Animation and smooth scrolling on one clock
+- **three.js** - The 3D character on Home, Features and the 404 page
+- **CodeMirror 6** - Code editor component
 - **Xterm.js** - Terminal emulator
 
 ### Authentication & Email
@@ -92,7 +93,10 @@ cd Memory\ Update
 ### 2. Install Dependencies
 ```bash
 npm install
+npm run build   # builds the pages in client/ into client/dist
 ```
+
+While working on the pages, `npm run dev` shows them on http://localhost:5180 with instant refresh. It passes everything else to `npm start` on port 3000.
 
 ### 3. Environment Configuration
 
@@ -264,7 +268,10 @@ Memory Update/
 ├── render.yaml           # Render deployment config
 ├── .env                  # Environment variables
 ├── .gitignore           # Git ignore rules
-├── public/              # Frontend files
+├── client/              # The pages (React). src/pages, src/ui, src/three
+├── shared/              # Builds a web project's page, for preview and publishing
+├── store.js             # Saved programs, projects and files in MongoDB
+├── public/              # The pages of version 1, no longer served
 │   ├── landing.html     # Landing page
 │   ├── code.html        # Code editor
 │   ├── frontend-editor.html  # Frontend playground

@@ -4,6 +4,8 @@
   "main": "landing.js",
   "scripts": {
     "start": "node Api.js",
+    "build": "npm --prefix client ci && npm --prefix client run build",
+    "dev": "npm --prefix client run dev",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "author": "",

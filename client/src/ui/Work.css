@@ -1,0 +1,21 @@
+/* Shared by the code editor and the web playground */
+.work { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--bg-2); overflow: hidden; }
+.tools { display: flex; align-items: center; gap: 0.55rem; padding: 0.55rem 0.9rem; background: var(--bg); border-bottom: 1px solid var(--line); view-transition-name: bar; }
+.tools .home { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; flex: none; } .tools .home img { transition: transform 0.7s var(--ease); } .tools .home:hover img { transform: rotate(60deg); }
+.tools .name { width: 13.5rem; min-width: 5rem; min-height: 40px; padding: 0.35rem 0.8rem; border: 1px solid transparent; border-radius: 10px; background: transparent; font-weight: 600; box-shadow: none; text-overflow: ellipsis; }
+.tools .name:hover { border-color: var(--line-strong); } .tools .name:focus { border-color: var(--gold); background: var(--paper); box-shadow: 0 0 0 3px rgba(212, 169, 90, 0.28); outline: 0; }
+.tools .space { flex: 1; }
+.tools .btn { min-height: 40px; padding: 0.4rem 1rem; }
+.tools .btn.plain { padding-inline: 0.75rem; color: var(--ink-2); font-weight: 550; } .tools .btn.plain:hover { color: var(--ink); background: rgba(150, 145, 177, 0.2); box-shadow: none; transform: none; }
+.tools .rule { width: 1px; height: 24px; background: var(--line); margin-inline: 0.2rem; }
+.floor { position: relative; min-height: 0; }
+.split-bar { position: relative; background: var(--line); cursor: col-resize; touch-action: none; }
+.split-bar::after { content: ""; position: absolute; inset: 0 -6px; } .split-bar::before { content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 44px; translate: -50% -50%; border-radius: 9px; background: var(--silver-mid); transition: background-color 0.2s, height 0.35s var(--ease); }
+.split-bar:hover::before, .split-bar:focus-visible::before, .split-bar.on::before { background: var(--gold); height: 74px; }
+.saved { list-style: none; padding: 0; display: grid; gap: 0.5rem; max-height: min(56vh, 460px); overflow-y: auto; }
+.saved li { display: flex; align-items: center; gap: 0.3rem; padding: 0.35rem 0.4rem 0.35rem 0.9rem; border: 1px solid var(--line); border-radius: 12px; transition: border-color 0.2s, background-color 0.2s; animation: row-in 0.45s var(--ease) both; animation-delay: calc(var(--i, 0) * 35ms); } .saved li:hover { border-color: var(--gold); background: rgba(212, 169, 90, 0.08); }
+@keyframes row-in { from { opacity: 0; transform: translateY(10px); } }
+.saved .what { flex: 1; min-width: 0; border: 0; background: none; padding: 0.4rem 0; text-align: left; } .saved .what b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .saved .what span { font-size: 0.87rem; color: var(--ink-3); }
+.empty { padding: 1.6rem 1rem; text-align: center; color: var(--ink-2); }
+@media (max-width: 1180px) { .tools .btn.plain span { display: none; } }
+@media (max-width: 760px) { .tools { flex-wrap: wrap; gap: 0.3rem; padding: 0.4rem 0.6rem; } .tools .name { flex: 1; width: 0; } .tools .rule, .tools .space { display: none; } .tools .btn.plain { padding-inline: 0.6rem; } }

@@ -13,3 +13,5 @@ Dockerfile
 render.yaml
 *.md
 .gemini
+client/node_modules
+client/dist

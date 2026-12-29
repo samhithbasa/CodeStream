@@ -1,0 +1,14 @@
+.sign { position: relative; display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; min-height: calc(100vh - 72px); padding: 1rem 0 2.5rem; }
+.sign-him { height: min(80vh, 740px); }
+.sign-him::before { content: ""; position: absolute; inset: 8% 2%; border-radius: 50%; background: radial-gradient(closest-side, rgba(212, 169, 90, 0.2), transparent); }
+.sign-form { display: grid; gap: 1.1rem; width: min(430px, 100%); justify-self: center; }
+.sign-form h1 { font-size: clamp(2.2rem, 4vw, 3.1rem); } .sign-form .lead { margin: -0.4rem 0 0.4rem; font-size: 1.05rem; } .sign-form b { overflow-wrap: anywhere; }
+.sign-form .btn { width: 100%; min-height: 50px; }
+.sign-form .btn:hover .nudge { transform: translateX(4px); }
+.as-link { justify-self: start; padding: 0.2rem 0; border: 0; background: none; color: var(--accent); font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; } .as-link:hover { text-decoration-thickness: 2px; }
+.or { display: flex; align-items: center; gap: 1rem; color: var(--ink-3); font-size: 0.9rem; } .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.sign-more { color: var(--ink-2); }
+.input.code { font: 600 1.5rem var(--code); letter-spacing: 0.42em; text-align: center; padding-left: 1.6rem; }
+.big-tick { width: 96px; height: 96px; color: var(--accent); } .big-tick circle { stroke-dasharray: 160; animation: ring 0.9s var(--ease) both; } .big-tick path { stroke-dasharray: 40; animation: ring-tick 0.55s 0.55s var(--ease) both; }
+@keyframes ring { from { stroke-dashoffset: 160; } } @keyframes ring-tick { from { stroke-dashoffset: 40; } }
+@media (max-width: 860px) { .sign { grid-template-columns: 1fr; align-content: start; gap: 0.6rem; } .sign-him { height: 36vh; min-height: 250px; } }
