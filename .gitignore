@@ -38,3 +38,6 @@ dist/
 # Packages for published apps (scripts/prepare-runtime.js)
 runtime/python/lib/
 runtime/python/own-pip/
+
+# Java for the code editor (scripts/prepare-java.js)
+runtime/java/

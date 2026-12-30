@@ -77,8 +77,7 @@ export default function Login() {
     setBusy(true);
     try {
       if (step === "forgot") {
-        const answer = await api("/forgot-password", { method: "POST", token: null, body: { email: mail } });
-        if (answer.simulated) return wrong({ all: "The email could not be sent right now. Please try again in a few minutes." });
+        await api("/forgot-password", { method: "POST", token: null, body: { email: mail } });
         setStep("sent");
       } else if (!joining) {
         await enter(mail, password);
@@ -91,7 +90,7 @@ export default function Login() {
         return undefined;
       }
     } catch (problem) {
-      const text = { "Invalid OTP": "This code is not right. Check the newest email.", "OTP expired": "This code is too old. Send a new one.", "Email already registered": "There is already an account with this email. Sign in instead.", "Email not found": "There is no account with this email.", "Invalid email or password": "The email or the password is not right." }[problem.message] ?? problem.message;
+      const text = { "Invalid OTP": "This code is not right. Check the newest email.", "OTP expired": "This code is too old. Send a new one.", "Email already registered": "There is already an account with this email. Sign in instead.", "Invalid email or password": "The email or the password is not right." }[problem.message] ?? problem.message;
       return wrong({ [step === "code" ? "code" : "all"]: text });
     }
     setBusy(false);
@@ -103,7 +102,7 @@ export default function Login() {
     setStep("code");
   };
 
-  const heads = { form: joining ? ["Create your account", "Save your programs and publish web pages."] : ["Welcome back", "Sign in to save your work and open it anywhere."], code: ["Check your email", <>We sent a 6-digit code to <b>{email.trim()}</b>. It works for 5 minutes.</>], forgot: ["Forgot your password?", "Type your email and we will send you a link to choose a new one."], sent: ["Check your email", <>We sent a link to <b>{email.trim()}</b>. It works for one hour.</>] };
+  const heads = { form: joining ? ["Create your account", "Save your programs and publish web pages."] : ["Welcome back", "Sign in to save your work and open it anywhere."], code: ["Check your email", <>We sent a 6-digit code to <b>{email.trim()}</b>. It works for 5 minutes.</>], forgot: ["Forgot your password?", "Type your email and we will send you a link to choose a new one."], sent: ["Check your email", <>If <b>{email.trim()}</b> has an account, a link is on its way. It works for one hour.</>] };
   const [title, text] = heads[step];
   return (
     <div className="sign wrap">

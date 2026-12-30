@@ -5,19 +5,10 @@ import Password from "../ui/Password";
 import Seated, { useFadeIn } from "../ui/Seated";
 import "./Login.css";
 
-/** The link in the email carries a key, and the key says whose it is */
-function emailIn(key) {
-  try {
-    return JSON.parse(atob(key.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).email ?? null;
-  } catch {
-    return null;
-  }
-}
-
 export default function Reset({ done = false }) {
   const [params] = useSearchParams();
   const [key] = useState(() => params.get("token") ?? "");
-  const email = emailIn(key);
+  const [email] = useState(() => (key && params.get("email")) || null);
   const [first, setFirst] = useState("");
   const [second, setSecond] = useState("");
   const [error, setError] = useState({});

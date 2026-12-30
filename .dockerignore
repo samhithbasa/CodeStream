@@ -19,3 +19,5 @@ client/dist
 runtime/node/node_modules
 runtime/python/lib
 runtime/python/own-pip
+
+runtime/java

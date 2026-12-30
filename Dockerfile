@@ -8,7 +8,7 @@ COPY shared ../shared
 RUN npm run build
 
 # Use a Node.js base image
-FROM node:18-bullseye
+FROM node:22-bookworm
 
 # Install compilers and dependencies
 RUN apt-get update && apt-get install -y \
@@ -25,7 +25,7 @@ WORKDIR /app
 COPY package*.json ./
 
 # Install dependencies
-RUN npm install
+RUN npm ci --omit=dev
 
 # Copy the rest of the application
 COPY . .

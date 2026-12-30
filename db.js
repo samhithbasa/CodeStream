@@ -16,11 +16,7 @@ async function connect() {
         if (!isConnected) {
             console.log('Connecting to MongoDB...');
             
-            const client = new MongoClient(uri, {
-                useNewUrlParser: true,
-                useUnifiedTopology: true,
-                serverSelectionTimeoutMS: 10000,
-            });
+            const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000 });
             
             await client.connect();
             
