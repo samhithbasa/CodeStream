@@ -124,6 +124,7 @@ async function build() {
     camera.aspect = kit.width / kit.height;
     gl.setPixelRatio(dpr);
     gl.setSize(kit.width, kit.height, false);
+    shown.view.size?.(kit, shown.memory);
     shown.dirty = true;
   };
   let last = 0;
@@ -133,18 +134,22 @@ async function build() {
     last = time;
     // A slow graphics card gets fewer pixels, never fewer frames
     if (shown.drawn > 20) {
-      slow = deltaMs > 24 ? slow + 1 : Math.max(0, slow - 0.5);
-      if (slow > 24 && dpr > 0.8) {
-        dpr = Math.max(0.8, dpr * 0.82);
+      slow = deltaMs > (shown.view.pace?.(kit) ?? 24) ? slow + 1 : Math.max(0, slow - 0.5);
+      if (slow > 24 && (dpr > 0.8 || shown.view.lighten)) {
         slow = 0;
-        resize();
+        // A page with effects of its own may give one of those up instead of pixels
+        if (!shown.view.lighten?.(kit, dpr) && dpr > 0.8) {
+          dpr = Math.max(0.8, dpr * 0.82);
+          resize();
+        }
       }
     }
     const draw = shown.view.update(kit, shown.state, dt, time, shown.memory);
     if (draw === false && !shown.dirty) return;
     shown.dirty = false;
     shown.drawn += 1;
-    gl.render(scene, camera);
+    if (shown.view.render) shown.view.render(kit, shown.memory, time);
+    else gl.render(scene, camera);
     if (shown.drawn === 1) {
       gl.domElement.classList.add("on");
       shown.onReady?.();
@@ -159,7 +164,7 @@ async function build() {
       shown?.leave();
       const view = typeof name === "string" ? VIEWS[name] : name; // a page may bring its own
       gl.domElement.classList.remove("on");
-      dpr = Math.min(window.devicePixelRatio || 1, window.innerWidth < 768 ? 1.75 : 2);
+      dpr = Math.min(window.devicePixelRatio || 1, view.sharp?.(window.innerWidth) ?? (window.innerWidth < 768 ? 1.75 : 2));
       const me = { host, view, state, near: true, drawn: 0, memory: {}, onReady };
       const sizes = new ResizeObserver(resize);
       const seen = new IntersectionObserver(([e]) => {
@@ -183,7 +188,7 @@ async function build() {
       seen.observe(host);
       // The graphics card prepares its programs beside the page, not in front of it
       view.update(kit, state, 0.016, 0, me.memory);
-      gl.compileAsync(scene, camera).catch(() => {}).then(() => (me.ready = true));
+      (view.compile?.(kit, me.memory) ?? gl.compileAsync(scene, camera)).catch(() => {}).then(() => (me.ready = true));
       return me.leave;
     },
   };

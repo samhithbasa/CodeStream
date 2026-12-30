@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
@@ -168,8 +168,6 @@ export default function Editor() {
   const runBtn = useRef(null);
   const floor = useRef(null);
   const thread = useRef(null);
-  const rail = useRef(null);
-  const pill = useRef(null);
 
   const code = () => view.current.state.doc.toString();
   const keep = useCallback(() => {
@@ -323,17 +321,6 @@ export default function Editor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useLayoutEffect(() => {
-    const place = (d) => {
-      const on = rail.current?.querySelector('[aria-pressed="true"]');
-      if (on) gsap.to(pill.current, { x: on.offsetLeft, y: on.offsetTop, width: on.offsetWidth, height: on.offsetHeight, duration: calm ? 0 : d, ease: "elastic.out(1, 0.85)", overwrite: true });
-    };
-    place(0.6);
-    const again = () => place(0);
-    window.addEventListener("resize", again);
-    return () => window.removeEventListener("resize", again);
-  }, [lang]);
-
   const demo = useRef({});
   demo.current = {
     async type() {
@@ -364,8 +351,7 @@ export default function Editor() {
         <ThemeButton /><Account />
       </div>
       <div className="floor code-floor" ref={floor} style={{ "--split": `${split}%` }}>
-        <div className="rail" ref={rail} role="group" aria-label="Language">
-          <i ref={pill} />
+        <div className="rail" role="group" aria-label="Language">
           {LANGUAGES.map((l) => <button key={l.lang} aria-pressed={l.lang === lang} onClick={() => l.lang !== lang && choose(l.lang)}><span className="logo"><img src={l.logo} alt="" /></span>{l.name}</button>)}
         </div>
         <div className="panes">

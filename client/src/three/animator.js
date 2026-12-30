@@ -394,26 +394,58 @@ export function createAnimator(root, height = 1.82) {
   }
 
   // ---- The endless run ----
-  // One foot over a whole running stride: moment, forward, up, heel raised (degrees)
-  const RUN = [[0, 0.27, 0, -6], [0.15, -0.06, 0, 0], [0.32, -0.42, 0.06, 44], [0.45, -0.56, 0.32, 84], [0.6, -0.3, 0.5, 74], [0.75, 0.14, 0.42, 30], [0.89, 0.42, 0.16, -4]];
-  const runFoot = (p) => {
-    let i = RUN.findLastIndex((k) => k[0] <= p);
-    const key = (n) => {
-      const k = RUN[((n % RUN.length) + RUN.length) % RUN.length];
-      return [k[0] + Math.floor(n / RUN.length), k[1], k[2], k[3]];
+  // A sprint, written as the angles of the joints over one whole stride of a leg. It starts when the
+  // foot lands; at PUSHED it leaves the ground, the heel comes up behind him and the knee drives forward.
+  const PUSHED = 0.27;
+  const THIGH = [[0, 31], [0.1, 17], [0.2, -6], [PUSHED, -22], [0.35, -27], [0.45, -10], [0.56, 24], [0.67, 58], [0.76, 72], [0.86, 62], [0.94, 41]]; // forward +
+  const KNEE = [[0, 15], [0.09, 31], [0.18, 30], [PUSHED, 24], [0.35, 48], [0.45, 94], [0.55, 118], [0.65, 112], [0.76, 80], [0.87, 34], [0.94, 13]]; // bent +
+  const ANKLE = [[0, 12], [0.09, -18], [0.18, -8], [PUSHED, 20], [0.36, 26], [0.55, 14], [0.75, -2], [0.9, 2]]; // toes pointed +
+  const curve = (keys, p) => {
+    const n = keys.length;
+    const key = (k) => [keys[((k % n) + n) % n][0] + Math.floor(k / n), keys[((k % n) + n) % n][1]];
+    const i = keys.findLastIndex((k) => k[0] <= p);
+    const [a, b, c, d] = [key(i - 1), key(i), key(i + 1), key(i + 2)];
+    return hermite(p, b[0], b[1], (c[1] - a[1]) / (c[0] - a[0]), c[0], c[1], (d[1] - b[1]) / (d[0] - b[0]));
+  };
+  const leg = { thigh: sides[0].thigh / unit, shin: sides[0].shin / unit, ankle: sides[0].ankleH / unit, ball: sides[0].ballZ / unit };
+  const sprintLeg = (p) => {
+    const thigh = curve(THIGH, p) * DEG;
+    const knee = curve(KNEE, p) * DEG;
+    const pitch = (knee - thigh) / DEG + curve(ANKLE, p);
+    const a = Math.max(0, pitch) * DEG;
+    return {
+      z: Math.sin(thigh) * leg.thigh + Math.sin(thigh - knee) * leg.shin,
+      down: Math.cos(thigh) * leg.thigh + Math.cos(thigh - knee) * leg.shin, // from the hip to the ankle
+      pitch,
+      stand: leg.ankle * Math.cos(a) + leg.ball * Math.sin(Math.min(a, Math.PI / 2)), // height of the ankle while the ball of the foot is on the ground
     };
-    const [k0, k1, k2, k3] = [key(i - 1), key(i), key(i + 1), key(i + 2)];
-    return [1, 2, 3].map((n) => hermite(p, k1[0], k1[n], (k2[n] - k0[n]) / (k2[0] - k0[0]), k2[0], k2[n], (k3[n] - k1[n]) / (k3[0] - k1[0])));
+  };
+  // The hips are carried by the foot on the ground, and fly in an arc from one foot to the other
+  const carried = (p) => {
+    const l = sprintLeg(p);
+    return l.down + l.stand;
+  };
+  const [landing, leaving] = [carried(0), carried(PUSHED)];
+  const hipHeight = (phase) => {
+    const p = frac(phase * 2) / 2;
+    if (p <= PUSHED) return carried(p);
+    const t = (p - PUSHED) / (0.5 - PUSHED);
+    return lerp(leaving, landing, t) + 0.16 * t * (1 - t);
   };
   const poseOf = {
     // hip: height, back: hips behind the feet, lean: whole trunk forward, bow: extra bend of the spine, look: head up or down
     run(phase) {
+      const hip = hipHeight(phase);
       const at = (sign) => {
-        const [z, y, pitch] = runFoot(frac(phase + (sign > 0 ? 0 : 0.5)));
-        const swing = -Math.cos((phase + (sign > 0 ? 0 : 0.5) - 0.06) * TAU);
-        return { foot: { x: 0.075, y: Math.max(0, y), z, pitch }, arm: { flex: -8 + 46 * swing, out: 11, turn: -20, elbow: 88 + 16 * swing, palm: -8, wrist: 4, curl: 52 } };
+        const p = frac(phase + (sign > 0 ? 0 : 0.5));
+        const { z, down, pitch } = sprintLeg(p);
+        const y = hip - down - leg.ankle - Math.max(0, Math.sin(pitch * DEG)) * leg.ball * 0.6;
+        // The arm goes against its leg: elbow high behind him, then the fist up in front of the chest
+        const swing = Math.cos((p - 0.31) * TAU);
+        const late = Math.cos((p - 0.37) * TAU);
+        return { foot: { x: 0.05, y, z, pitch }, arm: { flex: -4 + 56 * swing, out: 28 - 17 * swing, turn: -4 - 22 * swing, elbow: 86 + 25 * late, palm: -10, wrist: 3, curl: 56 } };
       };
-      return { hip: 0.868 - 0.036 * Math.cos((phase - 0.13) * 2 * TAU), back: 0, lean: 9, bow: 5, look: 0, twist: 15 * Math.cos(phase * TAU), L: at(1), R: at(-1) };
+      return { hip, back: 0.02, lean: 15, bow: 9, look: 2, twist: -19 * Math.cos((phase - 0.31) * TAU), roll: 5 * Math.cos((phase - 0.13) * TAU), side: 0.018 * Math.cos((phase - 0.13) * TAU), L: at(1), R: at(-1) };
     },
     jump: () => ({ hip: 0.92, back: 0, lean: 14, bow: 8, look: 4, twist: 6,
       L: { foot: { x: 0.09, y: 0.46, z: 0.36, pitch: 6 }, arm: { flex: -34, out: 40, turn: 0, elbow: 48, palm: 0, wrist: 0, curl: 22 } },
@@ -429,15 +461,15 @@ export function createAnimator(root, height = 1.82) {
       L: { foot: { x: 0.17, y: 0, z: 0.42, pitch: -12 }, arm: { flex: -38, out: 24, turn: 0, elbow: 12, palm: -20, wrist: -46, curl: 4 } },
       R: { foot: { x: 0.2, y: 0, z: 0.24, pitch: 0 }, arm: { flex: -38, out: 24, turn: 0, elbow: 12, palm: -20, wrist: -46, curl: 4 } } }),
   };
-  const mix = (a, b, t) => Object.fromEntries(Object.keys(a).map((k) => [k, typeof a[k] === "object" ? mix(a[k], b[k], t) : lerp(a[k], b[k], t)]));
+  const mix = (a, b, t) => Object.fromEntries(Object.keys(a).map((k) => [k, typeof a[k] === "object" ? mix(a[k], b[k], t) : lerp(a[k], b[k] ?? 0, t)]));
 
   /** phase: position in the running stride; jump, slide, drop, down: how much of each pose, 0..1 */
   animate.run = ({ phase = 0, time = 0, bank = 0, ...much }) => {
     let pose = poseOf.run(phase);
     for (const name of ["jump", "slide", "drop", "down"]) if (much[name] > 0.001) pose = mix(pose, poseOf[name](time), Math.min(1, much[name]));
-    const hipsAt = new THREE.Vector3(0, floor + pose.hip * unit + rig.Hips.pos.y - sides[0].hip.y, rig.Hips.pos.z - pose.back * unit);
-    put("Hips", rot(Y, -pose.twist * 0.5).multiply(rot(Z, bank)).multiply(rot(X, pose.lean)));
-    const spine = rot(Y, pose.twist / 2).multiply(rot(X, pose.bow / 3));
+    const hipsAt = new THREE.Vector3(pose.side * unit, floor + pose.hip * unit + rig.Hips.pos.y - sides[0].hip.y, rig.Hips.pos.z - pose.back * unit);
+    put("Hips", rot(Y, -pose.twist * 0.5).multiply(rot(Z, bank + pose.roll)).multiply(rot(X, pose.lean)));
+    const spine = rot(Y, pose.twist / 2).multiply(rot(Z, -pose.roll * 0.5)).multiply(rot(X, pose.bow / 3));
     put("Spine", chain("Hips", spine));
     put("Spine1", chain("Spine", spine));
     put("Spine2", chain("Spine1", spine));

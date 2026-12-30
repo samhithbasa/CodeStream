@@ -4,7 +4,7 @@ import "./Runner.css";
 
 const KEYS = { ArrowLeft: "left", a: "left", ArrowRight: "right", d: "right", ArrowUp: "up", w: "up", " ": "up", ArrowDown: "down", s: "down" };
 const BEST = "codestream-run-best";
-const WHY = { gap: "He missed the gap.", edge: "The way turned, he did not.", hit: "That one was in the way." };
+const WHY = { gap: "He fell into the hole.", edge: "The street turned, he did not.", hit: "That one was in the way." };
 const readBest = () => {
   try {
     return Number(localStorage.getItem(BEST)) || 0;
@@ -29,7 +29,9 @@ export default function Runner({ children, onPlaying, label = "Play" }) {
   useEffect(() => {
     let gone = false;
     let leave = null;
-    Promise.all([import("../three/stage").then((m) => m.getStage()), import("../three/runView")]).then(([stage, { runView }]) => {
+    Promise.all([import("../three/stage").then((m) => m.getStage()), import("../three/runView")]).then(async ([stage, { runView, prepareRun }]) => {
+      await prepareRun(stage.kit);
+      if (import.meta.env.DEV) window.__run = state.current;
       if (!gone) leave = stage.show(host.current, runView, state.current, () => setReady(true));
     }).catch((error) => {
       console.warn("The game could not be shown:", error);

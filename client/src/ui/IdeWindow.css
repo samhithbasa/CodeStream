@@ -4,7 +4,7 @@
 .ide-run { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; padding: 9px 22px; border-radius: 99px; background: var(--gold-fill); color: var(--obsidian); font-weight: 650; }
 .ide-rail { display: grid; align-content: start; gap: 8px; padding: 16px 10px; border-right: 1px solid var(--line); background: var(--bg-2); }
 .ide-rail span { display: grid; place-items: center; height: 46px; border-radius: 12px; font: 600 15px var(--code); color: var(--ink-2); }
-.ide-rail .on { background: var(--gold-fill); color: var(--obsidian); }
+.ide-rail .on { color: #996b14; font-size: 21px; font-weight: 700; } .dark .ide-rail .on { color: var(--gold-bright); }
 .ide-code { padding: 24px 0; font-size: 21px; line-height: 1.72; counter-reset: ln; overflow: hidden; }
 .ide-code .ln { display: block; }
 .ide-code .ln::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 52px; margin-right: 22px; text-align: right; color: var(--silver-mid); font-size: 0.82em; }
