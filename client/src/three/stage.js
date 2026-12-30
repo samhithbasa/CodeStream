@@ -157,7 +157,7 @@ async function build() {
     kit,
     show(host, name, state, onReady) {
       shown?.leave();
-      const view = VIEWS[name];
+      const view = typeof name === "string" ? VIEWS[name] : name; // a page may bring its own
       gl.domElement.classList.remove("on");
       dpr = Math.min(window.devicePixelRatio || 1, window.innerWidth < 768 ? 1.75 : 2);
       const me = { host, view, state, near: true, drawn: 0, memory: {}, onReady };
@@ -170,7 +170,7 @@ async function build() {
         if (shown !== me) return;
         sizes.disconnect();
         seen.disconnect();
-        view.leave?.(kit);
+        view.leave?.(kit, me.memory);
         gl.domElement.remove();
         shown = null;
       };

@@ -31,7 +31,7 @@ export async function api(path, { method = "GET", body, token = getToken(), head
   } catch {
     /* some limits answer in plain text */
   }
-  if (!answer.ok) throw Object.assign(new Error(data?.error || data?.message || (text.length < 160 && !text.startsWith("<") ? text : "") || "Something went wrong. Please try again."), { status: answer.status });
+  if (!answer.ok) throw Object.assign(new Error(data?.error || data?.message || (text.length < 160 && !text.startsWith("<") ? text : "") || "Something went wrong. Please try again."), { status: answer.status, data });
   return data;
 }
 

@@ -26,6 +26,11 @@ const KINDS = {
       await copy(`${location.origin}/shared/${shareId}`, "Link copied. Anyone who has it can read this program.");
     },
   },
+  apps: {
+    title: "Your apps", one: "app", list: "/api/apps", get: (id) => `/api/apps/${id}`, rename: (id) => `/api/apps/${id}`, remove: (id) => `/api/apps/${id}`,
+    tag: (r) => ({ react: "React", node: "Node", python: "Python" })[r.kind], warning: "Its link stops working, and its database is deleted with it.",
+    share: (r) => (r.live ? copy(r.live.url, "Link copied. Anyone who has it can use the app.") : toast("Publish the app first. Then it has a link.", true)),
+  },
   projects: {
     title: "Your projects", one: "project", list: "/api/frontend/projects", get: (id) => `/api/frontend/project/${id}`, rename: (id) => `/api/frontend/rename/${id}`, remove: (id) => `/api/frontend/project/${id}`,
     tag: (r) => `${r.fileCount} files`, warning: "Its link stops working and it cannot be brought back.",

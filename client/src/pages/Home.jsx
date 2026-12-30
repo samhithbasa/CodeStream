@@ -46,11 +46,17 @@ function Hero() {
         setRan(true);
         return;
       }
-      gsap.from("h1 .line > span", { yPercent: 112, duration: 1.1, ease: "power4.out", stagger: 0.12, delay: 0.1 });
-      gsap.from(".hero-more", { autoAlpha: 0, y: 18, duration: 0.9, ease: "power3.out", stagger: 0.09, delay: 0.45 });
+      // The first half is typed like code, the second half comes out like its result
+      gsap.set(".says .rise", { yPercent: 115 });
+      gsap.fromTo(".types i", { opacity: 0 }, { opacity: 1, duration: 0.01, stagger: 0.055, delay: 0.25 });
+      gsap.to(".says .rise", { yPercent: 0, duration: 0.95, ease: "power4.out", stagger: 0.1, delay: 1.3 });
+      gsap.to(".types .caret", { autoAlpha: 0, duration: 0.01, delay: 2.6 });
+      gsap.from(".hero-more", { autoAlpha: 0, y: 18, duration: 0.9, ease: "power3.out", stagger: 0.12, delay: 0.7 });
       const tl = gsap.timeline({ defaults: { ease: "none" }, scrollTrigger: { trigger: root.current, start: "top top", end: "bottom bottom", scrub: 0.5 } });
       tl.to(stage, { p: 1, duration: 52 }, 0)
-        .to(copy.current, { autoAlpha: 0, y: -70, duration: 16 }, 3)
+        .to(".types", { x: () => (small ? 0 : -innerWidth * 0.12), y: small ? -70 : 0, autoAlpha: 0, duration: 16 }, 3)
+        .to(".says", { x: () => (small ? 0 : innerWidth * 0.12), y: small ? -70 : 0, autoAlpha: 0, duration: 16 }, 3)
+        .to(copy.current, { autoAlpha: 0, y: small ? -70 : 50, duration: 12 }, 2)
         .to(run.current, { scale: 0.88, duration: 2.5 }, 58)
         .to(run.current, { scale: 1, duration: 3 }, 60.5)
         .fromTo(card.current, { autoAlpha: 0 }, { autoAlpha: 1, duration: 2 }, 70)
@@ -67,14 +73,18 @@ function Hero() {
   return (
     <section className="hero" ref={root}>
       <div className="hero-hold">
+        {/* It stands behind the desk: half of it on each side of him */}
+        <h1 className="hero-head" aria-label="Write real code. Run it right here.">
+          <span className="types" aria-hidden="true">{["Write", "real code."].map((line, i) => <span key={line}>{[...line].map((c, j) => <i key={j}>{c === " " ? "\u00a0" : c}</i>)}{i === 1 && <b className="caret" />} </span>)}</span>
+          <span className="says" aria-hidden="true">{["Run it", "right here."].map((line) => <span key={line} className="mask"><span className="rise">{line}</span></span>)}</span>
+        </h1>
         <div className="hero-screen" ref={screen} style={{ width: w, height: h }} aria-hidden="true"><IdeWindow ran={ran} runRef={run} small={small} /></div>
         <Stage view="desk" state={stage} className="hero-stage" />
         <div className="hero-copy" ref={copy}>
-          <h1><span className="line"><span>Write real code.</span></span> <span className="line"><span>Run it right here.</span></span></h1>
-          <p className="lead hero-more">CodeStream runs C, C++, Java and Python in your browser, with nothing to install. For web pages there is a playground with a live preview.</p>
+          <p className="hero-more">C, C++, Java and Python.<br />Nothing to install.</p>
           <div className="hero-go hero-more" onPointerEnter={() => (stage.look = true)} onPointerLeave={() => (stage.look = false)}>
-            <Link to="/editor" viewTransition className="btn gold">Start coding <Arrow className="nudge" /></Link>
             <Link to="/frontend-editor" viewTransition className="btn">Open the web playground</Link>
+            <Link to="/editor" viewTransition className="btn gold">Start coding <Arrow className="nudge" /></Link>
           </div>
         </div>
         <div className="hero-card-room" aria-hidden="true"><div className="hero-card" ref={card}><span><Tick size={20} /> fibonacci.py</span><b>{RESULT}</b></div></div>

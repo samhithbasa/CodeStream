@@ -1,11 +1,13 @@
 .hero { height: 380vh; margin-top: -72px; }
 .hero-hold { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; background: radial-gradient(90% 70% at 70% 62%, var(--bg-2), var(--bg)); }
 .hero-screen { position: absolute; left: 0; top: 0; transform-origin: 0 0; opacity: 0; will-change: transform; transition: opacity 0.9s ease-out; }
-.hero-copy { position: absolute; left: max(1.5rem, calc(50vw - 640px)); top: 50%; translate: 0 -54%; width: min(41vw, 560px); }
-.hero h1 { font-size: clamp(2.6rem, 4.7vw, 4.4rem); }
-.hero h1 .line { display: block; overflow: hidden; padding-bottom: 0.14em; margin-bottom: -0.08em; }
-.hero h1 .line > span { display: block; }
-.hero .lead { margin: 1.3rem 0 2rem; }
+.hero-head { font-size: clamp(3rem, 6.1vw, 7.6rem); line-height: 1.04; letter-spacing: -0.02em; }
+.hero-head > span { position: absolute; } .hero-head > span > span { display: block; white-space: nowrap; } .hero-head i { font-style: normal; }
+.types { left: 4vw; top: 17vh; } .says { right: 2.6vw; top: 43vh; }
+.hero-head .mask { overflow: hidden; padding: 0.06em 0 0.2em; margin: -0.06em 0 -0.2em; } .hero-head .rise { display: block; }
+.hero-head .caret { display: inline-block; width: 0.055em; height: 0.82em; margin-left: 0.06em; vertical-align: -0.08em; background: var(--gold); }
+.hero-copy { position: absolute; left: 4vw; right: 4vw; bottom: max(2.4rem, 5vh); display: flex; justify-content: space-between; align-items: flex-end; gap: 2rem; }
+.hero-copy p { font-size: clamp(1.05rem, 1.35vw, 1.35rem); line-height: 1.5; color: var(--ink-2); }
 .hero-card-room { position: absolute; inset: 0; perspective: 1300px; pointer-events: none; }
 .hero-card { position: absolute; left: 62%; top: 34%; visibility: hidden; display: grid; gap: 0.5rem; padding: 1.2rem 1.6rem; border-radius: 16px; background: var(--paper); border: 1px solid var(--gold); box-shadow: 0 26px 60px rgba(16, 17, 21, 0.24); }
 .hero-card span { display: flex; gap: 0.5rem; align-items: center; color: var(--ink-2); font-size: 0.95rem; } .hero-card svg { color: var(--accent); }
@@ -42,10 +44,9 @@
 }
 @media (max-width: 759px) {
   .hero { height: 330vh; }
-  .hero-copy { top: 92px; translate: none; left: 1.25rem; right: 1.25rem; width: auto; }
-  .hero h1 { font-size: clamp(2.25rem, 10.6vw, 3rem); }
-  .hero .lead { margin: 0.9rem 0 1.2rem; font-size: 1.02rem; }
+  .hero-head { position: absolute; left: 1.25rem; top: 92px; font-size: clamp(2.35rem, 11.2vw, 3.2rem); } .hero-head > span { position: static; display: block; } .hero-head > span > span, .hero-head .rise { display: inline-block; } .hero-head .mask { vertical-align: top; } .hero-head > span > span:first-child { margin-right: 0.25em; } .hero-go .gold { order: -1; }
+  .hero-copy { left: 1.25rem; right: 1.25rem; bottom: auto; top: calc(92px + 2.45 * clamp(2.35rem, 11.2vw, 3.2rem)); display: grid; justify-content: stretch; align-items: start; gap: 1.1rem; }
   .hero-card { left: 50%; margin-left: -9.4rem; width: 18.8rem; top: 52%; } .hero-card b { font-size: 1.02rem; }
   .place-show { min-height: 240px; }
 }
-@media (prefers-reduced-motion: reduce) { .hero { height: auto; } .hero-card-room { display: none; } }
+@media (prefers-reduced-motion: reduce) { .hero { height: auto; } .hero-head .caret { display: none; } .hero-card-room { display: none; } }

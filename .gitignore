@@ -35,3 +35,6 @@ temp/
 hello.exe
 build/
 dist/
+# Packages for published apps (scripts/prepare-runtime.js)
+runtime/python/lib/
+runtime/python/own-pip/

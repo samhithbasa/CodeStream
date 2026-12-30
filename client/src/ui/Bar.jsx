@@ -7,7 +7,7 @@ import { setDark, useDark } from "../lib/theme";
 import { Close, Menu, Moon, Out, Sun, User } from "./icons";
 import { toast } from "./feedback";
 
-export const PAGES = [["/", "Home"], ["/features", "Features"], ["/editor", "Code editor"], ["/frontend-editor", "Web playground"], ["/help", "Help"]];
+export const PAGES = [["/", "Home"], ["/features", "Features"], ["/editor", "Code editor"], ["/frontend-editor", "Web playground"], ["/studio", "App studio"], ["/help", "Help"]];
 
 export function Brand() {
   return <Link to="/" viewTransition className="brand"><img src={logo} alt="" width="38" height="38" /><span>CodeStream</span></Link>;
@@ -18,7 +18,7 @@ export function ThemeButton() {
   const ref = useRef(null);
   return (
     <button ref={ref} className="icon-btn" aria-label={dark ? "Switch to light colours" : "Switch to dark colours"} onClick={() => {
-      setDark(!dark);
+      setDark(!dark, ref.current);
       if (!calm) gsap.fromTo(ref.current.firstChild, { rotate: -90, scale: 0.4 }, { rotate: 0, scale: 1, duration: 0.6, ease: "back.out(2)" });
     }}>
       {dark ? <Sun size={20} /> : <Moon size={20} />}

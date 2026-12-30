@@ -164,3 +164,8 @@ textarea.input { min-height: 132px; resize: vertical; line-height: 1.55; }
 .burning .bar { view-transition-name: none; }
 .burning::view-transition-old(root) { animation: none; z-index: 2; mix-blend-mode: normal; } .burning::view-transition-new(root) { animation: none; z-index: 1; mix-blend-mode: normal; }
 .burning::view-transition-group(root) { animation-duration: 1.3s; } .burning::view-transition-group(glow) { z-index: 9; } .burning::view-transition-image-pair(root) { isolation: auto; }
+
+/* The other colours spread from the theme button (lib/theme.js) */
+.theming body * { view-transition-name: none !important; } .theming *, .theming *::before, .theming *::after { transition: none !important; }
+.theming::view-transition-group(root) { animation-duration: 0.75s; } .theming::view-transition-image-pair(root) { isolation: auto; }
+.theming::view-transition-old(root), .theming::view-transition-new(root) { animation: none; mix-blend-mode: normal; } .theming::view-transition-new(root) { z-index: 2; }

@@ -71,6 +71,9 @@ const router = createBrowserRouter([
       },
       { path: "/editor", lazy: page(() => import("./pages/Editor")) },
       { path: "/frontend-editor", lazy: page(() => import("./pages/Playground")) },
+      { path: "/studio", lazy: page(() => import("./pages/Studio")) },
+      { path: "/play", lazy: page(() => import("./pages/Wake"), "Play") },
+      { path: "/app/:address/*", lazy: page(() => import("./pages/Wake")) },
     ],
   },
 ]);

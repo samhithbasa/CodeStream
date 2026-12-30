@@ -82,7 +82,7 @@ const desk = {
     const tan = Math.tan(MathUtils.degToRad(camera.fov / 2));
     const fit = Math.min(1, (small ? 0.95 : 0.84), (0.8 * kit.height * (SCREEN.w / SCREEN.h)) / kit.width);
     const close = SCREEN.w / 2 / fit / (tan * camera.aspect);
-    const wide = small ? 4.15 / (2 * tan * camera.aspect) : Math.max(6.2, 5.75 / (2 * tan * camera.aspect));
+    const wide = small ? 4.15 / (2 * tan * camera.aspect) : Math.max(6.2, 7.4 / (2 * tan * camera.aspect));
     const drift = calm ? 0 : Math.sin(time * 0.3) * 0.05 * (1 - go);
     const px = state.pointer?.x ?? 0;
     m.px = near(m.px ?? 0, px, dt, 3);
@@ -92,7 +92,7 @@ const desk = {
     camera.position.set(lerp(from[0], to[0], travel), lerp(from[1], to[1], travel), Math.exp(lerp(Math.log(from[2]), Math.log(to[2]), travel)));
     camera.lookAt(lerp(1.42, SCREEN.x, travel), lerp(1.08, SCREEN.y, travel), SCREEN.z);
     const away = 1 - travel;
-    camera.setViewOffset(kit.width, kit.height, (small ? 0 : -0.215 * kit.width) * away, (small ? -0.2 : 0.02) * kit.height * away - (small ? 0 : 0.032) * kit.height * travel, kit.width, kit.height);
+    camera.setViewOffset(kit.width, kit.height, (small ? 0 : 0.055 * kit.width) * away, (small ? -0.2 : 0) * kit.height * away - (small ? 0 : 0.032) * kit.height * travel, kit.width, kit.height);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
 

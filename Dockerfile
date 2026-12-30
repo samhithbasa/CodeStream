@@ -14,6 +14,7 @@ FROM node:18-bullseye
 RUN apt-get update && apt-get install -y \
     build-essential \
     python3 \
+    python3-pip \
     default-jdk \
     && rm -rf /var/lib/apt/lists/*
 
@@ -29,6 +30,9 @@ RUN npm install
 # Copy the rest of the application
 COPY . .
 COPY --from=pages /app/client/dist ./client/dist
+
+# The packages published apps use most
+RUN node scripts/prepare-runtime.js
 
 # Create temp directories and ensure they are writable
 RUN mkdir -p /tmp/compilex_temp saved_codes shared_codes frontend_projects frontend_assets \

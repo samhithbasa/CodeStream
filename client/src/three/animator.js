@@ -257,6 +257,24 @@ export function createAnimator(root, height = 1.82) {
     put(`${side}ToeBase`, yaw.clone().multiply(rot(X, foot.toe)));
   };
 
+  function settle(hipsAt) {
+    // Character-space rotations to each bone's own local rotation, parents first
+    const done = {};
+    for (const name of order) {
+      const r = rig[name];
+      const parentQ = r.parent ? done[r.parent] : null;
+      if (world[name]) {
+        done[name] = world[name].clone().multiply(r.quat);
+        const base = parentQ ?? r.quat.clone().multiply(r.local.clone().invert());
+        r.bone.quaternion.copy(base.clone().invert().multiply(done[name]));
+      } else {
+        r.bone.quaternion.copy(r.local);
+        done[name] = parentQ ? parentQ.clone().multiply(r.local) : r.quat.clone();
+      }
+    }
+    rig.Hips.bone.position.copy(hipsLocal).add(v.copy(hipsAt).sub(rig.Hips.pos));
+  }
+
   /**
    * phase    position in the stride (whole numbers = left heel lands)
    * walk     0 standing at rest .. 1 walking
@@ -271,7 +289,7 @@ export function createAnimator(root, height = 1.82) {
    * shuffle  { at, much }: small steps on the spot while the chair turns under him
    * action   a one-off move from cardThrow.js: right arm angles, twist, glance and nod
    */
-  return function animate({ phase = 0, walk = 0, time = 0, present = 0, talk = 0, sit = 0, type = 0, cross = 0, keys = null, glance: look0 = 0, shuffle = null, action = null, nod = 0 }) {
+  function animate({ phase = 0, walk = 0, time = 0, present = 0, talk = 0, sit = 0, type = 0, cross = 0, keys = null, glance: look0 = 0, shuffle = null, action = null, nod = 0 }) {
     const glance = look0 + (action?.glance ?? 0);
     const w = walk;
     const idle = 1 - w;
@@ -372,20 +390,68 @@ export function createAnimator(root, height = 1.82) {
       });
     }
 
-    // Character-space rotations to each bone's own local rotation, parents first
-    const done = {};
-    for (const name of order) {
-      const r = rig[name];
-      const parentQ = r.parent ? done[r.parent] : null;
-      if (world[name]) {
-        done[name] = world[name].clone().multiply(r.quat);
-        const base = parentQ ?? r.quat.clone().multiply(r.local.clone().invert());
-        r.bone.quaternion.copy(base.clone().invert().multiply(done[name]));
-      } else {
-        r.bone.quaternion.copy(r.local);
-        done[name] = parentQ ? parentQ.clone().multiply(r.local) : r.quat.clone();
-      }
-    }
-    rig.Hips.bone.position.copy(hipsLocal).add(v.copy(hipsAt).sub(rig.Hips.pos));
+    settle(hipsAt);
+  }
+
+  // ---- The endless run ----
+  // One foot over a whole running stride: moment, forward, up, heel raised (degrees)
+  const RUN = [[0, 0.27, 0, -6], [0.15, -0.06, 0, 0], [0.32, -0.42, 0.06, 44], [0.45, -0.56, 0.32, 84], [0.6, -0.3, 0.5, 74], [0.75, 0.14, 0.42, 30], [0.89, 0.42, 0.16, -4]];
+  const runFoot = (p) => {
+    let i = RUN.findLastIndex((k) => k[0] <= p);
+    const key = (n) => {
+      const k = RUN[((n % RUN.length) + RUN.length) % RUN.length];
+      return [k[0] + Math.floor(n / RUN.length), k[1], k[2], k[3]];
+    };
+    const [k0, k1, k2, k3] = [key(i - 1), key(i), key(i + 1), key(i + 2)];
+    return [1, 2, 3].map((n) => hermite(p, k1[0], k1[n], (k2[n] - k0[n]) / (k2[0] - k0[0]), k2[0], k2[n], (k3[n] - k1[n]) / (k3[0] - k1[0])));
   };
+  const poseOf = {
+    // hip: height, back: hips behind the feet, lean: whole trunk forward, bow: extra bend of the spine, look: head up or down
+    run(phase) {
+      const at = (sign) => {
+        const [z, y, pitch] = runFoot(frac(phase + (sign > 0 ? 0 : 0.5)));
+        const swing = -Math.cos((phase + (sign > 0 ? 0 : 0.5) - 0.06) * TAU);
+        return { foot: { x: 0.075, y: Math.max(0, y), z, pitch }, arm: { flex: -8 + 46 * swing, out: 11, turn: -20, elbow: 88 + 16 * swing, palm: -8, wrist: 4, curl: 52 } };
+      };
+      return { hip: 0.868 - 0.036 * Math.cos((phase - 0.13) * 2 * TAU), back: 0, lean: 9, bow: 5, look: 0, twist: 15 * Math.cos(phase * TAU), L: at(1), R: at(-1) };
+    },
+    jump: () => ({ hip: 0.92, back: 0, lean: 14, bow: 8, look: 4, twist: 6,
+      L: { foot: { x: 0.09, y: 0.46, z: 0.36, pitch: 6 }, arm: { flex: -34, out: 40, turn: 0, elbow: 48, palm: 0, wrist: 0, curl: 22 } },
+      R: { foot: { x: 0.09, y: 0.36, z: -0.5, pitch: 62 }, arm: { flex: 72, out: 34, turn: -10, elbow: 52, palm: 0, wrist: 0, curl: 22 } } }),
+    slide: () => ({ hip: 0.235, back: 0.12, lean: -48, bow: 13, look: 6, twist: 14,
+      L: { foot: { x: 0.1, y: 0.02, z: 0.72, pitch: -28 }, arm: { flex: 58, out: 26, turn: 0, elbow: 34, palm: 0, wrist: 0, curl: 18 } },
+      R: { foot: { x: 0.13, y: 0.03, z: 0.2, pitch: 0 }, arm: { flex: -48, out: 30, turn: 0, elbow: 22, palm: -20, wrist: -30, curl: 6 } } }),
+    drop: (phase) => ({ hip: 0.9, back: 0, lean: 24, bow: 4, look: 22, twist: 0,
+      L: { foot: { x: 0.16, y: 0.25 + 0.12 * Math.sin(phase * 9), z: 0.2, pitch: 30 }, arm: { flex: 20 + 30 * Math.sin(phase * 13), out: 112, turn: 0, elbow: 24, palm: 0, wrist: 0, curl: 6 } },
+      R: { foot: { x: 0.16, y: 0.3 - 0.12 * Math.sin(phase * 9), z: -0.3, pitch: 50 }, arm: { flex: 20 - 30 * Math.sin(phase * 13), out: 116, turn: 0, elbow: 30, palm: 0, wrist: 0, curl: 6 } } }),
+    // Knocked back, sitting on the ground and leaning on his hands
+    down: () => ({ hip: 0.15, back: 0.3, lean: -26, bow: 14, look: 24, twist: 0,
+      L: { foot: { x: 0.17, y: 0, z: 0.42, pitch: -12 }, arm: { flex: -38, out: 24, turn: 0, elbow: 12, palm: -20, wrist: -46, curl: 4 } },
+      R: { foot: { x: 0.2, y: 0, z: 0.24, pitch: 0 }, arm: { flex: -38, out: 24, turn: 0, elbow: 12, palm: -20, wrist: -46, curl: 4 } } }),
+  };
+  const mix = (a, b, t) => Object.fromEntries(Object.keys(a).map((k) => [k, typeof a[k] === "object" ? mix(a[k], b[k], t) : lerp(a[k], b[k], t)]));
+
+  /** phase: position in the running stride; jump, slide, drop, down: how much of each pose, 0..1 */
+  animate.run = ({ phase = 0, time = 0, bank = 0, ...much }) => {
+    let pose = poseOf.run(phase);
+    for (const name of ["jump", "slide", "drop", "down"]) if (much[name] > 0.001) pose = mix(pose, poseOf[name](time), Math.min(1, much[name]));
+    const hipsAt = new THREE.Vector3(0, floor + pose.hip * unit + rig.Hips.pos.y - sides[0].hip.y, rig.Hips.pos.z - pose.back * unit);
+    put("Hips", rot(Y, -pose.twist * 0.5).multiply(rot(Z, bank)).multiply(rot(X, pose.lean)));
+    const spine = rot(Y, pose.twist / 2).multiply(rot(X, pose.bow / 3));
+    put("Spine", chain("Hips", spine));
+    put("Spine1", chain("Spine", spine));
+    put("Spine2", chain("Spine1", spine));
+    const chest = world.Spine2;
+    const look = rot(Z, bank * 0.4).multiply(rot(X, pose.look));
+    put("Neck", chest.clone().slerp(look, 0.5));
+    put("Head", chest.clone().slerp(look, 0.9));
+    for (const s of sides) {
+      const { foot, arm } = s.sign > 0 ? pose.L : pose.R;
+      poseArm(s, chest, arm);
+      const a = foot.pitch * DEG;
+      poseLeg(s, world.Hips, hipsAt, { x: s.sign * foot.x * unit, y: s.ankleH + foot.y * unit + Math.max(0, Math.sin(a)) * s.ballZ * 0.6, z: rig.Hips.pos.z + foot.z * unit, pitch: foot.pitch, toe: Math.min(foot.pitch, foot.pitch * 0.45), toeOut: 5 });
+    }
+    settle(hipsAt);
+  };
+  return animate;
 }

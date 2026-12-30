@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node Api.js",
     "build": "npm --prefix client ci --include=dev && npm --prefix client run build",
-    "postinstall": "node -e \"process.env.RENDER && require('fs').existsSync('client/package.json') && require('child_process').execSync('npm run build', { stdio: 'inherit' })\"",
+    "postinstall": "node -e \"process.env.RENDER && require('fs').existsSync('client/package.json') && require('child_process').execSync('npm run build && node scripts/prepare-runtime.js', { stdio: 'inherit' })\"",
     "dev": "npm --prefix client run dev",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
@@ -17,7 +17,6 @@
     "bcryptjs": "^3.0.2",
     "body-parser": "^1.20.3",
     "busboy": "^1.6.0",
-    "compilex": "^0.7.4",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
@@ -34,6 +33,7 @@
     "nodemon": "^3.1.9",
     "otp-generator": "^4.0.1",
     "postmark": "^4.0.7",
+    "semver": "^7.8.6",
     "uuid": "^11.1.0",
     "ws": "^8.18.3",
     "xterm": "^5.3.0",

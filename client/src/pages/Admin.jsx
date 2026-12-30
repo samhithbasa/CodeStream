@@ -57,6 +57,7 @@ export default function Admin() {
   };
   return (
     <div className="wrap admin">
+      <Builders call={call} />
       <header><h1>Messages</h1><div><button className="btn small" onClick={load}>Reload</button><button className="btn small plain" onClick={out}>Sign out</button></div></header>
       <div className="langs" role="group" aria-label="Show">{[["all", "All"], ...Object.entries(STATUS)].map(([k, t]) => <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>{t} {list && <span>{k === "all" ? list.length : list.filter((x) => x.status === k).length}</span>}</button>)}</div>
       {error && <p className="note bad">{error}</p>}
@@ -69,6 +70,22 @@ export default function Admin() {
         call(`/api/admin/tickets/${shown._id}`, { method: "DELETE" }).then(() => (setShown(null), load(), toast("Deleted."))).catch((e) => toast(e.message, true));
       }} onClose={() => setShown(null)} />}</Dialog>
     </div>
+  );
+}
+/** Who may run a backend on this server */
+function Builders({ call }) {
+  const [people, setPeople] = useState([]);
+  const load = useCallback(() => call("/api/admin/publishers").then(setPeople).catch((e) => toast(e.message, true)), [call]);
+  useEffect(() => void load(), [load]);
+  const set = async (p, allowed) => {
+    if (!allowed && p.permission === "yes" && !(await ask({ title: `Take the approval from ${p.email}?`, text: "Their published backends go to sleep and stay asleep until you approve them again.", yes: "Take it back", bad: true }))) return;
+    call(`/api/admin/publishers/${p.id}`, { method: "PUT", body: { allowed } }).then(() => (load(), toast(allowed ? `${p.email} can run backends now.` : "Saved."))).catch((e) => toast(e.message, true));
+  };
+  return (
+    <section className="builders"><h2>Who can run backends</h2><p>Their code runs on this server, so approve only people you know.</p>
+      {people.length ? <ul>{people.map((p) => <li key={p.id}><div><b>{p.email}</b>{p.note && <p>{p.note}</p>}</div><span className={`tag ${p.permission === "asked" ? "open" : ""}`}>{{ asked: "Waiting", yes: "Approved", no: "Refused" }[p.permission]}</span>
+        {p.permission !== "yes" && <button className="btn small gold" onClick={() => set(p, true)}>Approve</button>}{p.permission !== "no" && <button className="btn small" onClick={() => set(p, false)}>{p.permission === "yes" ? "Take back" : "Refuse"}</button>}</li>)}</ul> : <p className="empty">Nobody has asked yet.</p>}
+    </section>
   );
 }
 function Ticket({ t, onSave, onDelete, onClose }) {

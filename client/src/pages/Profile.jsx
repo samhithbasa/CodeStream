@@ -21,6 +21,7 @@ function Shelf({ name, count, open, onClick, controls }) {
 export default function Profile() {
   const { ready, user } = useSession();
   const [stats, setStats] = useState(null);
+  const [apps, setApps] = useState(null);
   const [open, setOpen] = useState("programs");
   const [counts, setCounts] = useState({});
   const [leaving, setLeaving] = useState(false);
@@ -32,6 +33,7 @@ export default function Profile() {
   useEffect(() => void (document.title = "Your profile, CodeStream IDE"), []);
   useEffect(() => {
     if (user) api("/api/user-stats").then((d) => setStats(d.stats)).catch((e) => toast(e.message, true));
+    if (user) api("/api/apps").then((l) => setApps(l.length)).catch(() => {});
   }, [user]);
   const counted = useCallback((n) => setCounts((c) => ({ ...c, [open]: n })), [open]);
   if (!ready) return <div className="wrap profile" />;
@@ -63,10 +65,11 @@ export default function Profile() {
       <div className="folders" data-rise>
         <Shelf name="Programs" count={counts.programs ?? stats?.codeCount ?? null} open={open === "programs"} onClick={() => toggle("programs")} controls="inside" />
         <Shelf name="Web projects" count={counts.projects ?? stats?.projectCount ?? null} open={open === "projects"} onClick={() => toggle("projects")} controls="inside" />
+        <Shelf name="Apps" count={counts.apps ?? apps} open={open === "apps"} onClick={() => toggle("apps")} controls="inside" />
       </div>
-      <div id="inside" className="inside">{open && <SavedList key={open} kind={open} onCount={counted} onPick={(r) => navigate(`${open === "programs" ? "/editor" : "/frontend-editor"}?open=${r.id}`, { viewTransition: true })} />}</div>
+      <div id="inside" className="inside">{open && <SavedList key={open} kind={open} onCount={counted} onPick={(r) => navigate(`${{ programs: "/editor", projects: "/frontend-editor", apps: "/studio" }[open]}?open=${r.id}`, { viewTransition: true })} />}</div>
       <section className="goodbye" data-rise>
-        <div><h2>Delete your account</h2><p>Your programs, projects, uploaded files and shared links are deleted with it. This cannot be undone.</p></div>
+        <div><h2>Delete your account</h2><p>Your programs, projects, apps with their databases, uploaded files and shared links are deleted with it. This cannot be undone.</p></div>
         <button className="btn bad" onClick={() => (setLeaving(true), setPassword(""), setError(""))}>Delete account</button>
       </section>
       <Dialog open={leaving} onClose={() => setLeaving(false)} label="Delete your account">

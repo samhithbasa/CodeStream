@@ -1,53 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { paint } from "../lib/paint";
 import { ScrollTrigger, calm, gsap } from "../lib/scroll";
 import { useReveal } from "../lib/useReveal";
 import Stage from "../ui/Stage";
-import { Arrow, Copy, Play, Share, Tick } from "../ui/icons";
+import { Build, Run, Send, Write } from "../ui/Demos";
+import { Arrow } from "../ui/icons";
 import "./Features.css";
-
-const LOOP = `total = 0
-for price in [120, 80, 45]:
-    total += price
-print("Total:", total)`;
-
-function Write({ p }) {
-  const n = Math.round(Math.min(1, p / 0.8) * LOOP.length);
-  const text = LOOP.slice(0, n);
-  const typing = text.slice(text.lastIndexOf("\n") + 1).trim();
-  const help = p < 0.8 && /^(pr|pri|prin)$/.test(typing) ? ["print", "price", "property"] : p < 0.8 && /^(f|fo)$/.test(typing) ? ["for", "format", "float"] : null;
-  return (
-    <div className="demo"><header><b>prices.py</b><span>Python</span></header>
-      <pre><code>{text.split("\n").map((line, i, all) => <span className="row" key={i}>{paint(line)}{i === all.length - 1 && <i className="caret">{help && <span className="help">{help.map((h, j) => <span key={h} className={j ? "" : "on"}>{h}</span>)}</span>}</i>}{"\n"}</span>)}</code></pre></div>
-  );
-}
-function Run({ p }) {
-  const at = (n) => (p > n ? " in" : "");
-  const name = "Meera".slice(0, Math.max(0, Math.round(((p - 0.3) / 0.2) * 5)));
-  return (
-    <div className="demo"><header><b>Terminal</b><span className={`press${p > 0.06 && p < 0.14 ? " down" : ""}`}><Play size={14} /> Run</span></header>
-      <div className="talk-lines"><p className={at(0.14)}>What is your name? <em>{name}</em>{p > 0.14 && p < 0.55 && <i className="caret" />}</p><p className={at(0.56)}>Hello, Meera!</p><p className={at(0.64)}>You are visitor number 42.</p><p className={`end${at(0.74)}`}><Tick size={16} /> Finished</p></div>
-      <footer>{["C", "C++", "Java", "Python"].map((l, i) => <span key={l} className={p > 0.76 + i * 0.05 ? "lit" : ""}>{l}</span>)}</footer></div>
-  );
-}
-const TAG = '<h1>Tea house</h1>\n<p>Open until nine.</p>\n<button>Book a table</button>';
-function Build({ p }) {
-  const n = Math.round(Math.min(1, p / 0.6) * TAG.length);
-  const has = (word) => TAG.slice(0, n).includes(word);
-  return (
-    <div className="demo halves"><div><header><b>index.html</b></header><pre><code>{paint(TAG.slice(0, n), "html")}<i className="caret" /></code></pre></div>
-      <div className={`result${p > 0.7 ? " styled" : ""}`}><span className={`r1${has("</h1>") ? " in" : ""}`}>Tea house</span><span className={`r2${has("</p>") ? " in" : ""}`}>Open until nine.</span><span className={`r3${has("</button>") ? " in" : ""}`}>Book a table</span></div></div>
-  );
-}
-function Send({ p }) {
-  const go = Math.max(0, Math.min(1, (p - 0.3) / 0.35));
-  return (
-    <div className="demo send"><div className="mine"><header><b>Saved programs</b></header>{["prices.py", "Main.java", "sort.cpp"].map((f, i) => <p key={f} className={!i && p > 0.12 ? "on" : ""}>{f}{!i && <Share size={16} />}</p>)}</div>
-      <span className="chain" style={{ left: `${24 + go * 34}%`, top: `${54 - Math.sin(go * Math.PI) * 34}%`, opacity: p > 0.2 && p < 0.72 ? 1 : 0, transform: `rotate(${-8 + go * 14}deg)` }}><Copy size={15} /> Link</span>
-      <div className={`theirs${p > 0.66 ? " in" : ""}`}><b>prices.py</b><i /><i /><i /><i /><span>Open in the editor</span></div></div>
-  );
-}
 
 const STORIES = [
   ["Write", "The editor knows your language", "It suggests words as you type, closes brackets, and marks mistakes in the line where they are. C, C++, Java and Python each start with an example.", Write],
@@ -162,6 +120,7 @@ function Stories() {
 }
 
 const ALSO = [
+  ["Whole apps", "In the App studio a React page, a Node or Python server and a MongoDB database run together and get one link."],
   ["Your work, saved", "Programs and web projects stay under your name. Open one on another computer and go on."],
   ["Ask AI", "It reads the code on your screen and explains it, looks for a mistake or writes the next part. You decide what goes into the editor."],
   ["Pictures and fonts", "Drop them into the playground, up to 10 MB each, and use them by name."],
@@ -179,7 +138,7 @@ export default function Features() {
       <Stories />
       <div ref={page} className="wrap">
         <section className="also"><h2 data-rise>And while you work</h2><dl>{ALSO.map(([t, d]) => <div key={t} data-rise><dt>{t}</dt><dd>{d}</dd></div>)}</dl></section>
-        <section className="last" data-rise><h2>Try it with your own code</h2><div className="hero-go"><Link to="/editor" viewTransition className="btn gold">Open the code editor <Arrow className="nudge" /></Link><Link to="/frontend-editor" viewTransition className="btn">Open the web playground</Link></div></section>
+        <section className="last" data-rise><h2>Try it with your own code</h2><div className="hero-go"><Link to="/editor" viewTransition className="btn gold">Open the code editor <Arrow className="nudge" /></Link><Link to="/frontend-editor" viewTransition className="btn">Open the web playground</Link><Link to="/studio" viewTransition className="btn">Open the App studio</Link></div></section>
       </div>
     </>
   );

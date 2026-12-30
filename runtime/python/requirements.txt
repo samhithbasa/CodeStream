@@ -1,0 +1,7 @@
+flask>=3,<4
+flask-cors>=5
+pymongo>=4.10,<5
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+PyJWT>=2.9
+python-dotenv>=1.0

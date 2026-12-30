@@ -16,6 +16,8 @@ export default defineConfig({
     proxy: {
       ...Object.fromEntries(passed.map((path) => [path, { target: server, bypass: path === "/auth" ? undefined : page }])),
       "/frontend/": server,
+      "/studio-frame": server,
+      "/app/": { target: server, ws: true },
       "/terminal": { target: server, ws: true },
     },
   },

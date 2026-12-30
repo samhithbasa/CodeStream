@@ -4,7 +4,7 @@ const { ObjectId } = require('mongodb');
 const path = require("path");
 const os = require('os');
 const tempDir = path.join(os.tmpdir(), 'compilex_temp');
-const compiler = require("compilex");
+const { safeOptions, runFolder, closeProc } = require("./safeRun");
 const fs = require("fs");
 const { v4: uuidv4 } = require("uuid");
 const { connect, getDb } = require('./db');
@@ -24,6 +24,7 @@ const Groq = require("groq-sdk");
 
 const app = express();
 app.set('trust proxy', 1);
+const apps = require('./apps');
 
 // The portfolio may show these public pages in a frame. Every other page,
 // including login, profile and admin, can only be framed by CodeStream itself.
@@ -33,9 +34,10 @@ const FRAMEABLE_PAGES = new Set(['/', '/editor', '/frontend-editor', '/features'
 
 // Security and Privacy Headers Middleware
 app.use((req, res, next) => {
+    res.setHeader('X-CodeStream', '1'); // tells wake-sw.js that this server is awake
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     const frameable = FRAMEABLE_PAGES.has(req.path);
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: blob: https:; connect-src 'self' blob: ws: wss: https://accounts.google.com; frame-src 'self' https://accounts.google.com; object-src 'none'; worker-src 'self' blob:; child-src 'self' blob:; frame-ancestors 'self'" + (frameable ? ' ' + PORTFOLIO_ORIGINS : ''));
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://unpkg.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: blob: https:; connect-src 'self' blob: ws: wss: https://accounts.google.com https://esm.sh; frame-src 'self' https://accounts.google.com; object-src 'none'; worker-src 'self' blob:; child-src 'self' blob:; frame-ancestors 'self'" + (frameable ? ' ' + PORTFOLIO_ORIGINS : ''));
     // X-Frame-Options cannot name other sites, so frame-ancestors covers these pages
     if (!frameable) res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -43,6 +45,9 @@ app.use((req, res, next) => {
     res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
     next();
 });
+
+// Published apps, before anything reads or changes their requests
+app.use(apps.serve((res) => sendSite(res)));
 
 const PORT = process.env.PORT || 3000;
 
@@ -75,11 +80,7 @@ if (!fs.existsSync(tempDir)) {
     fs.mkdirSync(tempDir, { recursive: true });
 }
 
-const options = {
-    stats: true,
-    tempDir: tempDir
-};
-compiler.init(options);
+closeProc(tempDir);
 
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
@@ -95,8 +96,8 @@ const sendSite = (res, status = 200) => {
 };
 app.use('/assets', (req, res, next) => {
     // Smaller copies made during the build
-    if (/\.(js|css|glb)$/.test(req.path) && !req.path.includes('..') && /\bbr\b/.test(req.headers['accept-encoding'] || '') && fs.existsSync(path.join(SITE, 'assets', `${req.path}.br`))) {
-        res.setHeader('Content-Type', req.path.endsWith('.js') ? 'text/javascript; charset=utf-8' : req.path.endsWith('.css') ? 'text/css; charset=utf-8' : 'model/gltf-binary');
+    if (/\.(js|css|glb|wasm)$/.test(req.path) && !req.path.includes('..') && /\bbr\b/.test(req.headers['accept-encoding'] || '') && fs.existsSync(path.join(SITE, 'assets', `${req.path}.br`))) {
+        res.setHeader('Content-Type', req.path.endsWith('.js') ? 'text/javascript; charset=utf-8' : req.path.endsWith('.css') ? 'text/css; charset=utf-8' : req.path.endsWith('.wasm') ? 'application/wasm' : 'model/gltf-binary');
         res.setHeader('Content-Encoding', 'br');
         req.url = req.url.replace(req.path, `${req.path}.br`);
     }
@@ -162,7 +163,7 @@ async function startServer() {
                 wss.handleUpgrade(request, socket, head, (ws) => {
                     wss.emit('connection', ws, request);
                 });
-            } else {
+            } else if (!apps.upgrade(request, socket, head)) {
                 socket.destroy();
             }
         });
@@ -425,7 +426,14 @@ const passwordResetLimiter = rateLimit({
     legacyHeaders: false
 });
 
-const PAGES = ['/', '/editor', '/frontend-editor', '/features', '/login', '/reset-password', '/reset-success', '/profile', '/contact', '/help', '/privacy', '/terms', '/admin'];
+const PAGES = ['/', '/editor', '/frontend-editor', '/studio', '/play', '/features', '/login', '/reset-password', '/reset-success', '/profile', '/contact', '/help', '/privacy', '/terms', '/admin'];
+// The address of the App studio's preview. It is empty until the studio sends it a page, and it is
+// kept apart from CodeStream, so what runs there cannot reach the account of the visitor.
+app.get('/studio-frame', (req, res) => {
+    res.setHeader('Content-Security-Policy', "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads; frame-ancestors 'self'");
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.type('html').send(`<!doctype html><script>addEventListener('message',function(e){if(e.source!==parent||typeof e.data.page!=='string')return;document.open();document.write(e.data.page);document.close()},{once:true});parent.postMessage({type:'FRAME_READY'},'*')</script>`);
+});
 app.get(PAGES, (req, res) => sendSite(res));
 app.get('/register', (req, res) => res.redirect('/login?mode=register'));
 
@@ -791,6 +799,9 @@ app.get('/verify-token', authenticateToken, (req, res) => {
     });
 });
 
+const isAdmin = (user) => ADMIN_EMAILS.includes(user.email) || user.isAdmin === true;
+const appRoutes = apps.routes(app, { authenticateToken, authenticateAdmin, isAdmin });
+
 // Get user statistics for profile dashboard
 app.get('/api/user-stats', authenticateToken, async (req, res) => {
     try {
@@ -908,6 +919,7 @@ app.delete('/api/delete-account', authenticateToken, async (req, res) => {
         console.log(`[Account Deletion] Deleting data for user: ${userId}`);
 
         for (const kind of ['codes', 'shares', 'projects', 'assets']) await store[kind].removeOfUser(userId);
+        await appRoutes.removeOfUser(userId);
         await codes.deleteMany({ userId: userId.toString() });
         await sharedCodes.deleteMany({ userId: userId.toString() });
 
@@ -1030,171 +1042,6 @@ app.post('/logout', authenticateToken, (req, res) => {
     });
 });
 
-function autoInjectFlush(code, lang) {
-    console.log('🔄 [DEBUG] Processing code for language:', lang);
-
-    if (lang === 'C' || lang === 'Cpp') {
-        let processedCode = code;
-
-        // 1. Check if stdio.h is included
-        if (!processedCode.includes('#include <stdio.h>') && !processedCode.includes('#include<stdio.h>')) {
-            console.log('📝 [DEBUG] Adding stdio.h include');
-            processedCode = '#include <stdio.h>\n' + processedCode;
-        }
-
-        // 2. Add fflush after printf statements
-        processedCode = processedCode.replace(
-            /printf\s*\([^;]*\)\s*;(?!\s*fflush)/g,
-            (match) => {
-                if (match.includes('\\n")')) {
-                    return match;
-                }
-                return match + '\nfflush(stdout);';
-            }
-        );
-
-        // 3. Check for scanf/gets/getchar without preceding printf
-        const hasScanf = /scanf\s*\(/.test(processedCode);
-        const hasGets = /gets\s*\(/.test(processedCode);
-        const hasGetChar = /getchar\s*\(/.test(processedCode);
-
-        if ((hasScanf || hasGets || hasGetChar)) {
-            console.log('🔍 [DEBUG] Found input functions');
-
-            // Check if there's any printf before the first input
-            const firstInputIndex = Math.min(
-                processedCode.indexOf('scanf'),
-                processedCode.indexOf('gets'),
-                processedCode.indexOf('getchar')
-            ).filter(i => i !== -1);
-
-            if (firstInputIndex !== -1) {
-                const codeBeforeInput = processedCode.substring(0, firstInputIndex);
-                const hasPrintBeforeInput = /printf|puts|putchar/.test(codeBeforeInput);
-
-                if (!hasPrintBeforeInput) {
-                    console.log('⚠️ [DEBUG] No print before input - adding prompt');
-
-                    // Add a simple prompt before the first input
-                    if (hasScanf) {
-                        processedCode = processedCode.replace(
-                            /(scanf\s*\([^;]*\);)/,
-                            'printf("Enter input: ");\nfflush(stdout);\n$1'
-                        );
-                    } else if (hasGets) {
-                        processedCode = processedCode.replace(
-                            /(gets\s*\([^;]*\);)/,
-                            'printf("Enter input: ");\nfflush(stdout);\n$1'
-                        );
-                    }
-                }
-            }
-        }
-
-        return processedCode;
-    }
-
-    if (lang === 'Python') {
-        // For Python, add prompt before input() if no print statement
-        const hasInput = /input\s*\(/.test(code);
-
-        if (hasInput) {
-            console.log('🐍 [DEBUG] Found Python input()');
-
-            // Check if there's print before input in the same scope
-            const lines = code.split('\n');
-            let modifiedCode = code;
-
-            for (let i = 0; i < lines.length; i++) {
-                if (lines[i].includes('input(')) {
-                    // Check previous non-empty line for print
-                    let hasPrintBefore = false;
-                    for (let j = i - 1; j >= 0; j--) {
-                        if (lines[j].trim() !== '') {
-                            if (lines[j].includes('print(')) {
-                                hasPrintBefore = true;
-                                break;
-                            }
-                            break;
-                        }
-                    }
-
-                    if (!hasPrintBefore) {
-                        console.log('⚠️ [DEBUG] No print before Python input - adding prompt');
-                        lines[i] = 'print("Enter input: ", end="")' + '\n' + lines[i];
-                    }
-                }
-            }
-
-            modifiedCode = lines.join('\n');
-            return modifiedCode;
-        }
-    }
-
-    if (lang === 'Java') {
-        // For Java, add prompt before Scanner/System.in.read
-        const hasScanner = /Scanner\s*\(/.test(code);
-        const hasSystemInRead = /System\.in\.read/.test(code);
-
-        if (hasScanner || hasSystemInRead) {
-            console.log('☕ [DEBUG] Found Java input');
-
-            // Check if there's System.out.print before input
-            const hasPrintBefore = /System\.out\.(print|println)/.test(code);
-
-            if (!hasPrintBefore) {
-                console.log('⚠️ [DEBUG] No print before Java input - adding prompt');
-
-                if (hasScanner) {
-                    code = code.replace(
-                        /(Scanner\s+\w+\s*=\s*new\s*Scanner\s*\(System\.in\))/,
-                        'System.out.print("Enter input: ");\n$1'
-                    );
-                }
-            }
-        }
-    }
-
-    return code;
-}
-
-app.post("/run-interactive", (req, res) => {
-    let { code, input, lang } = req.body;
-    if (!code || !lang) {
-        return res.status(400).json({ error: "Code and language are required!" });
-    }
-
-    input = input ?? "";
-
-    let envData = { OS: "windows", cmd: "g++", options: { timeout: 5000 } };
-
-    function handleResponse(res, data) {
-        if (data.error) {
-            return res.json({ output: `Error: ${data.error}` });
-        }
-        res.json({ output: data.output });
-    }
-
-    try {
-        if (lang === "C" || lang === "Cpp") {
-            if (input.trim().length === 0) {
-                compiler.compileCPP(envData, code, (data) => handleResponse(res, data));
-            } else {
-                compiler.compileCPPWithInput(envData, code, input, (data) => handleResponse(res, data));
-            }
-        } else if (lang === "Python") {
-            compiler.compilePythonWithInput(envData, code, input, (data) => handleResponse(res, data));
-        } else if (lang === "Java") {
-            compiler.compileJavaWithInput(envData, code, input, (data) => handleResponse(res, data));
-        } else {
-            return res.status(400).json({ error: "Unsupported language!" });
-        }
-    } catch (error) {
-        console.error("Compilation Error:", error);
-        return res.status(500).json({ error: "Server error!" });
-    }
-});
-
 app.post("/lint", async (req, res) => {
     const { code, lang } = req.body;
     if (!code || !lang) {
@@ -1224,7 +1071,7 @@ app.post("/lint", async (req, res) => {
     }
 
     const { exec } = require("child_process");
-    exec(command, (error, stdout, stderr) => {
+    exec(command, { ...safeOptions(tempDir), timeout: 20000 }, (error, stdout, stderr) => {
         // Clean up temp file
         try {
             if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
@@ -1650,7 +1497,7 @@ wss.on('connection', (ws) => {
     console.log('🔵 [DEBUG] New terminal WebSocket connection established');
 
     let process = null;
-    let tempFiles = [];
+    const workDirs = [];
     let currentJavaClassName = 'Main';
 
     ws.on('message', (data) => {
@@ -1881,7 +1728,8 @@ wss.on('connection', (ws) => {
         }
 
         cleanupTempFiles();
-        tempFiles = [];
+        const workDir = runFolder(tempDir);
+        workDirs.push(workDir);
 
         const timestamp = Date.now();
         let filename, command, args;
@@ -1892,13 +1740,11 @@ wss.on('connection', (ws) => {
         switch (lang) {
             case 'C':
                 console.log('🔵 [DEBUG] Processing C code');
-                filename = path.join(tempDir, `code-${timestamp}.c`);
+                filename = path.join(workDir, `code-${timestamp}.c`);
                 fs.writeFileSync(filename, processedCode);
-                tempFiles.push(filename);
                 console.log('📝 [DEBUG] C file created:', filename);
 
-                const executable = path.join(tempDir, `code-${timestamp}.exe`);
-                tempFiles.push(executable);
+                const executable = path.join(workDir, `code-${timestamp}.exe`);
 
                 // Use full path if Node still can't find gcc by name
                 command = 'gcc';
@@ -1908,13 +1754,11 @@ wss.on('connection', (ws) => {
 
             case 'Cpp':
                 console.log('🔵 [DEBUG] Processing C++ code');
-                filename = path.join(tempDir, `code-${timestamp}.cpp`);
+                filename = path.join(workDir, `code-${timestamp}.cpp`);
                 fs.writeFileSync(filename, processedCode);
-                tempFiles.push(filename);
                 console.log('📝 [DEBUG] C++ file created:', filename);
 
-                const cppExecutable = path.join(tempDir, `code-${timestamp}.exe`);
-                tempFiles.push(cppExecutable);
+                const cppExecutable = path.join(workDir, `code-${timestamp}.exe`);
 
                 command = 'g++';
                 args = [filename, '-o', cppExecutable];
@@ -1923,9 +1767,8 @@ wss.on('connection', (ws) => {
 
             case 'Python':
                 console.log('🐍 [DEBUG] Processing Python code');
-                filename = path.join(tempDir, `code-${timestamp}.py`);
+                filename = path.join(workDir, `code-${timestamp}.py`);
                 fs.writeFileSync(filename, code);
-                tempFiles.push(filename);
                 console.log('📝 [DEBUG] Python file created:', filename);
 
                 // Use standard command names for cross-platform compatibility
@@ -1942,13 +1785,11 @@ wss.on('connection', (ws) => {
                 currentJavaClassName = classNameMatch ? classNameMatch[1] : 'Main';
                 console.log('📛 [DEBUG] Java class name:', currentJavaClassName);
 
-                filename = path.join(tempDir, `${currentJavaClassName}.java`);
+                filename = path.join(workDir, `${currentJavaClassName}.java`);
                 fs.writeFileSync(filename, fixedJavaCode);
-                tempFiles.push(filename);
                 console.log('📝 [DEBUG] Java file created:', filename);
 
-                const classFile = path.join(tempDir, `${currentJavaClassName}.class`);
-                tempFiles.push(classFile);
+                const classFile = path.join(workDir, `${currentJavaClassName}.class`);
 
                 command = 'javac';
                 args = [filename];
@@ -1968,7 +1809,7 @@ wss.on('connection', (ws) => {
         if (lang === 'C' || lang === 'Cpp' || lang === 'Java') {
             console.log('🔨 [DEBUG] Starting compilation for:', lang);
             const compileProcess = spawn(command, args, {
-                cwd: tempDir,
+                ...safeOptions(workDir),
                 stdio: ['pipe', 'pipe', 'pipe']
             });
 
@@ -2011,12 +1852,12 @@ wss.on('connection', (ws) => {
                 let executeCommand, executeArgs = [];
 
                 if (lang === 'C' || lang === 'Cpp') {
-                    executeCommand = path.join(tempDir, `code-${timestamp}.exe`);
+                    executeCommand = path.join(workDir, `code-${timestamp}.exe`);
                     executeArgs = [];
                 } else if (lang === 'Java') {
                     // Use the stored Java class name for execution
                     executeCommand = 'java';
-                    executeArgs = ['-cp', tempDir, currentJavaClassName];
+                    executeArgs = ['-cp', workDir, currentJavaClassName];
                 }
 
                 ws.send(JSON.stringify({
@@ -2062,7 +1903,7 @@ wss.on('connection', (ws) => {
             let spawnCmd = cmd;
             let spawnArgs = args;
             const spawnOptions = {
-                cwd: tempDir,
+                ...safeOptions(workDir),
                 stdio: ['pipe', 'pipe', 'pipe']
             };
 
@@ -2177,32 +2018,8 @@ wss.on('connection', (ws) => {
     }
 
     function cleanupTempFiles() {
-        tempFiles.forEach(file => {
-            try {
-                if (fs.existsSync(file)) {
-                    fs.unlinkSync(file);
-                    console.log(`Cleaned up temp file: ${file}`);
-                }
-            } catch (e) {
-                if (e.code === 'EPERM' || e.code === 'EBUSY') {
-                    // File might still be in use, try again later
-                    console.log(`File ${file} is busy, will retry cleanup`);
-                    setTimeout(() => {
-                        try {
-                            if (fs.existsSync(file)) {
-                                fs.unlinkSync(file);
-                                console.log(`Retry cleanup successful: ${file}`);
-                            }
-                        } catch (retryError) {
-                            console.error(`Failed to cleanup ${file} on retry:`, retryError);
-                        }
-                    }, 3000);
-                } else {
-                    console.error(`Error cleaning up temp file ${file}:`, e);
-                }
-            }
-        });
-        tempFiles = [];
+        // Windows keeps a program's file locked for a moment after it ends
+        workDirs.splice(0).forEach((dir) => fs.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 500 }, () => {}));
     }
 });
 

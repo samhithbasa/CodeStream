@@ -68,6 +68,7 @@ const at = (name) => path.join(__dirname, name);
 const codes = createStore('savedPrograms', at('saved_codes'));
 const shares = createStore('sharedPrograms', at('shared_codes'));
 const projects = createStore('webProjects', at('frontend_projects'));
+const apps = createStore('webApps', at('saved_apps')); // apps with a backend (apps/)
 
 // Uploaded pictures and fonts, up to 10 MB each (one MongoDB record holds at most 16 MB)
 const ASSET_FOLDER = at('frontend_assets');
@@ -107,4 +108,4 @@ const assets = {
     removeOfUser: (userId) => assetCollection().deleteMany({ userId: String(userId) })
 };
 
-module.exports = { codes, shares, projects, assets };
+module.exports = { codes, shares, projects, assets, apps };
