@@ -1,0 +1,6 @@
+.off-game { position: fixed; inset: 0; z-index: 900; background: var(--bg); }
+.off-card { position: fixed; left: 50%; bottom: max(1.2rem, env(safe-area-inset-bottom)); z-index: 800; transform: translateX(-50%); display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 0.7rem; padding: 0.9rem 1rem 0.9rem 1.4rem; border-radius: 18px; background: var(--paper); box-shadow: var(--out); width: max-content; max-width: 94vw; animation: off-up 0.5s var(--ease); }
+.off-card p { flex: 1 1 300px; max-width: 400px; margin: 0 0.6rem 0 0; font-size: 0.95rem; line-height: 1.45; } .off-card b { display: block; } .off-card span { color: var(--ink-2); }
+.off-plain { min-height: 100vh; display: grid; align-content: center; justify-items: center; gap: 1rem; padding: 2rem; text-align: center; background: var(--bg); } .off-plain h1 { font-size: clamp(2.2rem, 5vw, 3.6rem); } .off-plain p { color: var(--ink-2); max-width: 44ch; margin: 0 0 0.8rem; }
+@keyframes off-up { from { opacity: 0; transform: translate(-50%, 40px); } }
+@media (prefers-reduced-motion: reduce) { .off-card { animation: none; } }

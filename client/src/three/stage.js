@@ -34,7 +34,7 @@ async function build() {
   const [himFile, chairFile] = await Promise.all([loader.loadAsync(himUrl), loader.loadAsync(chairUrl)]);
 
   const gl = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: "high-performance" });
-  gl.debug.checkShaderErrors = false; // asking for errors makes the page wait for the graphics card
+  gl.debug.checkShaderErrors = import.meta.env.DEV; // asking for errors makes the page wait for the graphics card
   gl.toneMapping = ACESFilmicToneMapping;
   gl.shadowMap.enabled = true;
   gl.shadowMap.type = PCFShadowMap;
@@ -117,6 +117,10 @@ async function build() {
   let shown = null;
   let dpr = 1;
   let slow = 0;
+  let half = false; // a device that cannot keep up gets an even 30 pictures a second
+  let drawnAt = 0;
+  let busy = 0; // the part of a picture the processor needs, in ms; fewer pixels do not help there
+  const leastOf = (view) => Math.min(window.devicePixelRatio || 1, view.least?.(window.innerWidth) ?? 0.8);
   const resize = () => {
     const { host } = shown;
     kit.width = Math.max(1, host.clientWidth);
@@ -127,29 +131,77 @@ async function build() {
     shown.view.size?.(kit, shown.memory);
     shown.dirty = true;
   };
+  // How long one picture really takes. The size is chosen before anything is shown, so that a small
+  // device starts cool and even instead of finding out while somebody plays.
+  const weigh = (view, me) => {
+    const context = gl.getContext();
+    const pixel = new Uint8Array(4);
+    const wait = () => context.readPixels(0, 0, 1, 1, context.RGBA, context.UNSIGNED_BYTE, pixel);
+    const run = (n) => {
+      const from = performance.now();
+      for (let i = 0; i < n; i += 1) view.render(kit, me.memory, 0);
+      wait();
+      return (performance.now() - from) / n;
+    };
+    half = false;
+    slow = busy = 0;
+    run(1);
+    if (run(2) < 40) run(8); // wakes a graphics card that was resting
+    let cost = run(3);
+    const least = leastOf(view);
+    while (cost > 10 && dpr > least) {
+      const before = dpr;
+      dpr = Math.max(least, dpr * 0.8);
+      resize();
+      run(1);
+      const now = run(3);
+      // Less sharp only where that really makes it quicker
+      const hoped = 1 - (dpr / before) ** 2;
+      if (now > cost * (1 - hoped * 0.35)) {
+        dpr = before;
+        resize();
+        break;
+      }
+      cost = now;
+    }
+    half = cost > 14;
+    kit.cost = cost;
+  };
   let last = 0;
   const frame = (time, deltaMs) => {
     if (!shown?.ready || !shown.near || document.hidden) return;
+    const { view } = shown;
+    // A page may ask for a number of pictures per second; a fast screen would only make the device hot
+    let rate = view.rate?.(kit, shown.memory);
+    if (rate === 0 && !shown.dirty) return;
+    if (half && rate > 30) rate = 30;
+    const now = performance.now();
+    const gap = now - drawnAt;
+    if (rate && gap < 1000 / rate - 3) return;
+    drawnAt = now;
     const dt = Math.min(0.05, last ? time - last : 0.016);
     last = time;
-    // A slow graphics card gets fewer pixels, never fewer frames
-    if (shown.drawn > 20) {
-      slow = deltaMs > (shown.view.pace?.(kit) ?? 24) ? slow + 1 : Math.max(0, slow - 0.5);
-      if (slow > 24 && (dpr > 0.8 || shown.view.lighten)) {
+    // A slow graphics card gets fewer pixels, never fewer things to see
+    if (shown.drawn > 20 && gap < 300) {
+      if (rate) slow = gap > 1300 / rate ? slow + 1 : Math.max(0, slow - 0.25);
+      else slow = deltaMs > 24 ? slow + 1 : Math.max(0, slow - 0.5);
+      if (slow > 24) {
         slow = 0;
-        // A page with effects of its own may give one of those up instead of pixels
-        if (!shown.view.lighten?.(kit, dpr) && dpr > 0.8) {
-          dpr = Math.max(0.8, dpr * 0.82);
+        const least = leastOf(view);
+        if (dpr > least && !(rate === 60 && busy > 10)) {
+          dpr = Math.max(least, dpr * 0.82);
           resize();
-        }
+        } else if (rate === 60) half = true;
       }
     }
+    const from = performance.now();
     const draw = shown.view.update(kit, shown.state, dt, time, shown.memory);
     if (draw === false && !shown.dirty) return;
     shown.dirty = false;
     shown.drawn += 1;
     if (shown.view.render) shown.view.render(kit, shown.memory, time);
     else gl.render(scene, camera);
+    busy += (performance.now() - from - busy) * 0.1;
     if (shown.drawn === 1) {
       gl.domElement.classList.add("on");
       shown.onReady?.();
@@ -188,7 +240,11 @@ async function build() {
       seen.observe(host);
       // The graphics card prepares its programs beside the page, not in front of it
       view.update(kit, state, 0.016, 0, me.memory);
-      (view.compile?.(kit, me.memory) ?? gl.compileAsync(scene, camera)).catch(() => {}).then(() => (me.ready = true));
+      (view.compile?.(kit, me.memory) ?? gl.compileAsync(scene, camera)).catch(() => {}).then(() => {
+        if (shown !== me) return;
+        if (view.render) weigh(view, me);
+        me.ready = true;
+      });
       return me.leave;
     },
   };

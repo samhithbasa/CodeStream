@@ -7,7 +7,7 @@ const RISE = 7.6;
 const PULL = 24;
 const SLIDE = 0.72;
 
-const KEYS = ["Esc", "404", "NaN", "null", "Bug", "{ }", ";", "Err"];
+export const KEYS = ["Esc", "404", "NaN", "null", "Bug", "{ }", ";", "Err"];
 
 function piece(random, number, speed, last) {
   const length = Math.round(44 + random() * 26);

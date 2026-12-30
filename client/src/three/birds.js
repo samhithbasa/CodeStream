@@ -34,13 +34,13 @@ export function createBirds() {
   };
   const mesh = new InstancedMesh(shape, material, COUNT);
   mesh.frustumCulled = false;
-  mesh.castShadow = true;
   const birds = Array.from({ length: COUNT }, (_, i) => {
     beat.setX(i, Math.random() * 7);
     return { at: new Vector3(), go: new Vector3(), size: 0.75 + Math.random() * 0.4 };
   });
   const [goal, push, m, q, s, x, y, z] = [new Vector3(), new Vector3(), new Matrix4(), new Quaternion(), new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   let fresh = true;
+  let half = 0;
 
   return {
     mesh,
@@ -58,7 +58,9 @@ export function createBirds() {
         fresh = false;
       }
       const top = speed + 7;
-      for (const b of birds) {
+      half = 1 - half; // in every picture one half of the flock looks around, the other half just flies
+      birds.forEach((b, i) => {
+        if (i % 2 === half) return void b.at.addScaledVector(b.go, dt);
         let [n, cx, cy, cz, vx, vy, vz] = [0, 0, 0, 0, 0, 0, 0];
         push.set(0, 0, 0);
         for (const o of birds) {
@@ -79,11 +81,12 @@ export function createBirds() {
           x.z += (cz / n - b.at.z) * 1.5 + (vz / n - b.go.z) * 1.4;
         }
         if (b.at.y < 5) x.y += (5 - b.at.y) * 12;
-        b.go.addScaledVector(x.clampLength(0, 26), dt);
+        b.go.addScaledVector(x.clampLength(0, 26), dt * 2);
         const v = b.go.length() || 1;
         b.go.multiplyScalar(Math.min(top, Math.max(5, v)) / v);
         b.at.addScaledVector(b.go, dt);
-      }
+        return undefined;
+      });
       birds.forEach((b, i) => {
         z.copy(b.go).normalize();
         x.set(z.z, 0, -z.x).normalize();

@@ -8,18 +8,21 @@ import { createRoot } from "react-dom/client";
 import { Outlet, RouterProvider, ScrollRestoration, createBrowserRouter, useLocation, useNavigation } from "react-router-dom";
 import Bar, { Foot } from "./ui/Bar";
 import { Feedback } from "./ui/feedback";
+import WithOffline, { Broken, OfflinePage } from "./ui/Offline";
+import { keepGame, openedOffline } from "./lib/offline";
 import { settleScroll, startSmoothScroll } from "./lib/scroll";
 import { checkSession, takeTokenFromAddress } from "./lib/session";
 
 takeTokenFromAddress();
 checkSession();
+keepGame();
 
 function Shell() {
   const { state } = useNavigation();
   return (
     <>
       {state === "loading" && <div className="loading" />}
-      <Outlet />
+      <WithOffline><Outlet /></WithOffline>
       {/* A page opened directly always has the key "default", so its own address tells it apart */}
       <ScrollRestoration getKey={(l) => (l.key === "default" ? l.pathname : l.key)} />
       <Feedback />
@@ -46,10 +49,15 @@ function Reading() {
 
 // Every page is its own download, fetched only when it is opened
 const page = (load, name = "default") => async () => ({ Component: (await load())[name] });
-const router = createBrowserRouter([
+const offlineRoutes = [
+  { path: "/app/:address/*", hydrateFallbackElement: <div />, lazy: page(() => import("./pages/Wake")) },
+  { path: "*", element: <OfflinePage /> },
+];
+const router = createBrowserRouter(openedOffline() ? offlineRoutes : [
   {
     element: <Shell />,
     hydrateFallbackElement: <div />,
+    errorElement: <Broken />,
     children: [
       {
         element: <Reading />,

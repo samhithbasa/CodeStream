@@ -1,11 +1,11 @@
 import {
   BackSide, BoxGeometry, BufferAttribute, CanvasTexture, CatmullRomCurve3, Color, CylinderGeometry, EquirectangularReflectionMapping, Euler, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial,
-  MeshStandardMaterial, PMREMGenerator, PlaneGeometry, Quaternion, RepeatWrapping, ShaderMaterial, SphereGeometry, SRGBColorSpace, TextureLoader, TorusGeometry, TubeGeometry, Vector2, Vector3,
+  MeshStandardMaterial, PMREMGenerator, PlaneGeometry, Quaternion, RepeatWrapping, ShaderChunk, ShaderMaterial, SphereGeometry, SRGBColorSpace, TextureLoader, TorusGeometry, TubeGeometry, Vector2, Vector3,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { HALF, LANE } from "./run";
+import { HALF, KEYS, LANE } from "./run";
 import { WET } from "./film";
 import kitUrl from "../assets/street/street.glb?url";
 import cobbleD from "../assets/street/cobble-diff.webp";
@@ -20,6 +20,24 @@ import skyNight from "../assets/street/sky-night.webp";
 
 // The street he runs through. Houses are put together from the walls, windows, doors and cornices
 // of one scanned kit, each drawn many times at once.
+
+// Two savings in the light calculation of three.js, neither of which can be seen. A lamp is left out
+// where its light does not reach. And the shadow of the sun comes from two maps: one with the houses,
+// which is drawn now and then, and a small one around him (the second light, which gives no light).
+{
+  const point = "RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );";
+  const [before, sun] = ShaderChunk.lights_fragment_begin.split("getDirectionalLightInfo( directionalLight, directLight );");
+  if (sun && before.includes(point)) {
+    const shadow = (i) => `getShadow( directionalShadowMap[ ${i} ], directionalLightShadows[ ${i} ].shadowMapSize, directionalLightShadows[ ${i} ].shadowIntensity, directionalLightShadows[ ${i} ].shadowBias, directionalLightShadows[ ${i} ].shadowRadius, vDirectionalShadowCoord[ ${i} ] )`;
+    ShaderChunk.lights_fragment_begin = `${before.replace(point, `if ( directLight.visible ) { ${point} }`)}getDirectionalLightInfo( directionalLight, directLight );
+      #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 2 && UNROLLED_LOOP_INDEX == 0
+        directLight.color *= receiveShadow ? ${shadow(1)} : 1.0;
+      #endif
+      #if !( defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 2 && UNROLLED_LOOP_INDEX == 1 )
+      ${sun.replace(point, `${point}
+#endif`)}`;
+  }
+}
 
 const FACE = 4.7; // from the middle of the street to the houses
 const DEEP = 8;
@@ -212,10 +230,10 @@ async function make(gl) {
   for (let i = 0; i < slab.attributes.uv.count; i += 1) slab.attributes.uv.setX(i, slab.attributes.uv.getX(i) * 1.2);
   const leg = 1.98;
   const shape = {
-    tile: flat(84, 42), tileFar: flat(14, 7),
+    tile: flat(64, 32), tileFar: flat(12, 6),
     slab, curb: new BoxGeometry(0.16, CURB + 0.16, TILE),
     pit: new BoxGeometry(HALF * 2, 2.6, 1),
-    coin: mergeGeometries([new CylinderGeometry(0.21, 0.21, 0.035, 32).rotateX(Math.PI / 2), new TorusGeometry(0.21, 0.028, 8, 36), new TorusGeometry(0.11, 0.012, 6, 24).translate(0, 0, 0.018), new TorusGeometry(0.11, 0.012, 6, 24).translate(0, 0, -0.018)].map((g) => g.toNonIndexed())),
+    coin: mergeGeometries([new CylinderGeometry(0.21, 0.21, 0.035, 22).rotateX(Math.PI / 2), new TorusGeometry(0.21, 0.028, 5, 22), new TorusGeometry(0.11, 0.012, 3, 12).translate(0, 0, 0.018), new TorusGeometry(0.11, 0.012, 3, 12).translate(0, 0, -0.018)].map((g) => g.toNonIndexed())),
     gatePipes: mergeGeometries([
       ...[-1, 1].flatMap((x) => [-0.32, 0.32].map((z) => move(pipe(0.035, 3), x * (HALF + 0.12), 1.5, z))),
       ...[1.22, 2.02, 2.85].flatMap((y) => [-0.32, 0.32].map((z) => move(pipe(0.03, HALF * 2 + 0.7), 0, y, z, 0, 0, Math.PI / 2))),
@@ -232,7 +250,7 @@ async function make(gl) {
     word: new PlaneGeometry(0.62, 0.3),
     board: new BoxGeometry(2.9, 0.95, 0.09), arrows: new PlaneGeometry(2.7, 0.78),
     boardLeg: mergeGeometries([-1, 1].map((x) => move(pipe(0.045, leg), x * 1.1, leg / 2, -0.1))),
-    bulb: new SphereGeometry(0.05, 10, 8),
+    bulb: new SphereGeometry(0.05, 7, 5),
     chimney: new BoxGeometry(0.7, 1.5, 0.9),
   };
   const string = new CatmullRomCurve3(Array.from({ length: 9 }, (_, i) => new Vector3(-FACE + (i / 8) * FACE * 2, 5.5 - Math.sin((i / 8) * Math.PI) * 0.95, 0)));
@@ -252,6 +270,7 @@ async function make(gl) {
     }) }));
     return words.get(text);
   };
+  for (const k of KEYS) gl.initTexture(word(k).map); // or the first crate with a new word would hold up a picture
   const arrows = {};
   for (const way of [-1, 1]) {
     arrows[way] = new MeshBasicMaterial({ transparent: true, color: "#ffffff", map: picture(540, 156, (g, w, h) => {
@@ -294,12 +313,17 @@ async function make(gl) {
   return { mat, kit, shape, bulbs, word, arrows, sky, air, lit };
 }
 
-/** One straight piece with everything on it. Its front is +z, his right is -x. `came` is the turn before it. */
-export function buildPiece({ mat, kit, shape, bulbs, word, arrows }, piece, came) {
+/**
+ * One straight piece with everything on it. Its front is +z, his right is -x. `came` is the turn
+ * before it. It is put up a little at a time: call build() until it returns true.
+ */
+export function buildPiece(parts, piece, came) {
   const group = new Group();
   const made = [];
   const lamps = [];
-  const { length: L, turn: goes } = piece;
+  const pairs = []; // things with a light copy for the distance
+  let walls = null;
+  let coins = null;
   const many = (geometry, material, places, { cast = false, receive = true, colors } = {}) => {
     if (!places.length) return null;
     const mesh = new InstancedMesh(geometry, material, places.length);
@@ -308,195 +332,236 @@ export function buildPiece({ mat, kit, shape, bulbs, word, arrows }, piece, came
     mesh.castShadow = cast;
     mesh.receiveShadow = receive;
     mesh.computeBoundingSphere();
+    mesh.matrixAutoUpdate = false;
     group.add(mesh);
     made.push(mesh);
     return mesh;
   };
-
-  // ---- The road, with its holes ----
-  const holes = piece.rows.filter((r) => r.kind === "gap");
-  const tiles = [];
-  let from = piece.number ? HALF : -26;
-  for (const [end, next] of [...holes.map((r) => [r.d - r.long / 2, r.d + r.long / 2]), [L - HALF, 0]]) {
-    const count = Math.max(1, Math.round((end - from) / TILE));
-    const long = (end - from) / count;
-    for (let i = 0; i < count; i += 1) tiles.push([from + (i + 0.5) * long, long / TILE]);
-    from = next;
-  }
-  tiles.push([L - TILE / 2, 1], [L + TILE / 2, 1]);
-  const tilePlaces = tiles.map(([z, s]) => place(0, 0, z, 0, 1, 1, s));
-  const [fine, plain] = [shape.tile, shape.tileFar].map((g) => many(g, mat.road, tilePlaces));
-  many(shape.pit, mat.pit, holes.map((r) => place(0, -1.33, r.d, 0, 1, 1, r.long)));
-  many(shape.pipe, mat.steel, holes.map((r) => place(0, -1.05, r.d + 0.45)));
-  many(shape.edge, mat.hazard, holes.flatMap((r) => [place(0, 0.004, r.d - r.long / 2 - 0.08), place(0, 0.004, r.d + r.long / 2 + 0.08)]));
-  const corners = holes.flatMap((r) => [-1, 1].flatMap((x) => [-1, 1].map((z) => [x * (HALF + 0.3), r.d + (z * r.long) / 2])));
-  many(shape.post, mat.steel, corners.map(([x, z]) => place(x, CURB + 0.37, z)), { cast: true });
-
-  // ---- Sidewalks ----
-  const slabs = [];
-  const curbs = [];
-  for (const side of [-1, 1]) {
-    // On the inside of a corner the walk ends where the next street begins, on the outside it goes round
-    const start = piece.number ? (side === came ? HALF : -HALF) : -26;
-    const end = side === goes ? L - HALF : L + FACE;
-    const count = Math.round((end - start) / TILE);
-    const long = (end - start) / count;
-    for (let i = 0; i < count; i += 1) {
-      const z = start + (i + 0.5) * long;
-      slabs.push(place(-side * (HALF + 0.16 + (FACE - HALF - 0.16) / 2), CURB / 2, z, 0, 1, 1, long / TILE));
-      if (side === goes || z < L + HALF) curbs.push(place(-side * (HALF + 0.08), CURB / 2 - 0.08, z, 0, 1, 1, long / TILE));
-    }
-  }
-  many(shape.slab, mat.walk, slabs);
-  many(shape.curb, mat.curb, curbs);
-
-  // ---- Houses ----
-  const bays = {};
-  const bay = (name, matrix, color) => {
-    const b = (bays[name] ??= { places: [], colors: [] });
-    b.places.push(matrix);
-    b.colors.push(color);
+  /** Up to `reach` metres from him the full shape is drawn, beyond that the light one */
+  const both = (fine, plain, material, places, reach, options) => {
+    if (places.length) pairs.push({ fine: many(fine, material, places, options), plain: many(plain, material, places, options), places, reach });
   };
-  const bodies = [];
-  const chimneys = [];
-  const row = (side, start, end) => {
-    const count = Math.max(1, Math.round((end - start) / 3));
-    const wide = (end - start) / count;
-    let i = 0;
-    let before = 0;
-    while (i < count) {
-      let n = Math.min(count - i, 3 + Math.floor(Math.random() * 3));
-      if (count - i - n === 1) n += 1;
-      let floors = TALL[Math.floor(Math.random() * TALL.length)];
-      if (floors === before) floors = floors > 3 ? floors - 1 : floors + 1;
-      before = floors;
-      const color = new Color(PLASTER[Math.floor(Math.random() * PLASTER.length)]);
-      const [a, b] = [Math.floor(Math.random() * 5), Math.floor(Math.random() * 5)].map((k) => WINDOWS[k]);
-      const door = Math.floor(n / 2);
-      const big = Math.random() < 0.5;
-      const z0 = start + i * wide;
-      for (let k = 0; k < n; k += 1) {
-        const z = z0 + k * wide;
-        // A module reaches from -3 to 0 on its own x and looks along its +z
-        const put = (name, y) => bay(name, place(side * FACE, y, side > 0 ? z + wide : z, -side * (Math.PI / 2), wide / 3), color);
-        const middle = Math.min(k, n - 1 - k);
-        for (let f = 0; f < floors; f += 1) {
-          const y = CURB + f * STORY;
-          if (f) put("cornice", y - 0.2);
-          if (!f && k === door) put(big ? "door_large" : "door_small", y);
-          else put(f ? (middle % 2 ? b : a) : big ? "win_double" : "win_small", y);
-          if (!f && k !== door) put("dado", y);
+  const steps = raise();
+
+  function* raise() {
+    const { mat, kit, shape, bulbs, word, arrows } = parts;
+    const { length: L, turn: goes } = piece;
+    const lightOf = (name, of) => kit[`${name}_far`]?.find((k) => k.name === of)?.geometry;
+
+    // ---- The road, with its holes ----
+    const holes = piece.rows.filter((r) => r.kind === "gap");
+    const tiles = [];
+    let from = piece.number ? HALF : -26;
+    for (const [end, next] of [...holes.map((r) => [r.d - r.long / 2, r.d + r.long / 2]), [L - HALF, 0]]) {
+      const count = Math.max(1, Math.round((end - from) / TILE));
+      const long = (end - from) / count;
+      for (let i = 0; i < count; i += 1) tiles.push([from + (i + 0.5) * long, long / TILE]);
+      from = next;
+    }
+    tiles.push([L - TILE / 2, 1], [L + TILE / 2, 1]);
+    const tilePlaces = tiles.map(([z, s]) => place(0, 0, z, 0, 1, 1, s));
+    both(shape.tile, shape.tileFar, mat.road, tilePlaces, 7.5);
+    many(shape.pit, mat.pit, holes.map((r) => place(0, -1.33, r.d, 0, 1, 1, r.long)));
+    many(shape.pipe, mat.steel, holes.map((r) => place(0, -1.05, r.d + 0.45)));
+    many(shape.edge, mat.hazard, holes.flatMap((r) => [place(0, 0.004, r.d - r.long / 2 - 0.08), place(0, 0.004, r.d + r.long / 2 + 0.08)]));
+    const corners = holes.flatMap((r) => [-1, 1].flatMap((x) => [-1, 1].map((z) => [x * (HALF + 0.3), r.d + (z * r.long) / 2])));
+    many(shape.post, mat.steel, corners.map(([x, z]) => place(x, CURB + 0.37, z)), { cast: true });
+
+    yield;
+
+    // ---- Sidewalks ----
+    const slabs = [];
+    const curbs = [];
+    for (const side of [-1, 1]) {
+      // On the inside of a corner the walk ends where the next street begins, on the outside it goes round
+      const start = piece.number ? (side === came ? HALF : -HALF) : -26;
+      const end = side === goes ? L - HALF : L + FACE;
+      const count = Math.round((end - start) / TILE);
+      const long = (end - start) / count;
+      for (let i = 0; i < count; i += 1) {
+        const z = start + (i + 0.5) * long;
+        slabs.push(place(-side * (HALF + 0.16 + (FACE - HALF - 0.16) / 2), CURB / 2, z, 0, 1, 1, long / TILE));
+        if (side === goes || z < L + HALF) curbs.push(place(-side * (HALF + 0.08), CURB / 2 - 0.08, z, 0, 1, 1, long / TILE));
+      }
+    }
+    many(shape.slab, mat.walk, slabs);
+    many(shape.curb, mat.curb, curbs);
+
+    yield;
+
+    // ---- Houses ----
+    const bays = {};
+    const bay = (name, matrix, color) => {
+      const b = (bays[name] ??= { places: [], colors: [] });
+      b.places.push(matrix);
+      b.colors.push(color);
+    };
+    const bodies = [];
+    const chimneys = [];
+    const row = (side, start, end) => {
+      const count = Math.max(1, Math.round((end - start) / 3));
+      const wide = (end - start) / count;
+      let i = 0;
+      let before = 0;
+      while (i < count) {
+        let n = Math.min(count - i, 3 + Math.floor(Math.random() * 3));
+        if (count - i - n === 1) n += 1;
+        let floors = TALL[Math.floor(Math.random() * TALL.length)];
+        if (floors === before) floors = floors > 3 ? floors - 1 : floors + 1;
+        before = floors;
+        const color = new Color(PLASTER[Math.floor(Math.random() * PLASTER.length)]);
+        const [a, b] = [Math.floor(Math.random() * 5), Math.floor(Math.random() * 5)].map((k) => WINDOWS[k]);
+        const door = Math.floor(n / 2);
+        const big = Math.random() < 0.5;
+        const z0 = start + i * wide;
+        for (let k = 0; k < n; k += 1) {
+          const z = z0 + k * wide;
+          // A module reaches from -3 to 0 on its own x and looks along its +z
+          const put = (name, y) => bay(name, place(side * FACE, y, side > 0 ? z + wide : z, -side * (Math.PI / 2), wide / 3), color);
+          const middle = Math.min(k, n - 1 - k);
+          for (let f = 0; f < floors; f += 1) {
+            const y = CURB + f * STORY;
+            if (f) put("cornice", y - 0.2);
+            if (!f && k === door) put(big ? "door_large" : "door_small", y);
+            else put(f ? (middle % 2 ? b : a) : big ? "win_double" : "win_small", y);
+            if (!f && k !== door) put("dado", y);
+          }
+          put("cornice", CURB + floors * STORY - 0.2);
+          put("crown", CURB + floors * STORY);
         }
-        put("cornice", CURB + floors * STORY - 0.2);
-        put("crown", CURB + floors * STORY);
+        const high = CURB + floors * STORY + 0.7;
+        const body = new BoxGeometry(DEEP, high + 0.5, n * wide - 0.16).translate(side * (FACE + 0.2 + DEEP / 2), (high - 0.5) / 2, z0 + (n * wide) / 2);
+        const { position, normal, uv } = body.attributes;
+        const tint = [];
+        for (let v = 0; v < position.count; v += 1) {
+          uv.setXY(v, (Math.abs(normal.getX(v)) > 0.5 ? position.getZ(v) : position.getX(v)) / 3, (Math.abs(normal.getY(v)) > 0.5 ? position.getZ(v) : position.getY(v)) / 3);
+          tint.push(color.r * 0.86, color.g * 0.86, color.b * 0.86);
+        }
+        body.setAttribute("color", new Float32BufferAttribute(tint, 3));
+        bodies.push(body);
+        chimneys.push(place(side * (FACE + 2.4), high + 0.6, z0 + wide * (0.8 + Math.random())));
+        i += n;
       }
-      const high = CURB + floors * STORY + 0.7;
-      const body = new BoxGeometry(DEEP, high + 0.5, n * wide - 0.16).translate(side * (FACE + 0.2 + DEEP / 2), (high - 0.5) / 2, z0 + (n * wide) / 2);
-      const { position, normal, uv } = body.attributes;
-      const tint = [];
-      for (let v = 0; v < position.count; v += 1) {
-        uv.setXY(v, (Math.abs(normal.getX(v)) > 0.5 ? position.getZ(v) : position.getX(v)) / 3, (Math.abs(normal.getY(v)) > 0.5 ? position.getZ(v) : position.getY(v)) / 3);
-        tint.push(color.r * 0.86, color.g * 0.86, color.b * 0.86);
+    };
+    for (const hand of [-1, 1]) yield row(-hand, piece.number ? (hand === came ? FACE : -FACE) : -30, hand === goes ? L - FACE : L + FACE);
+    for (const [name, { places, colors }] of Object.entries(bays)) {
+      for (const { name: of, geometry } of kit[name]) {
+        const light = of === "objects" || of === "trim_02" ? lightOf(name, of) : null;
+        if (light) both(geometry, light, mat[of], places, 15, { cast: of === "trim_02" });
+        else many(geometry, mat[of], places, { colors: of === "plaster" || of === "trim_01" ? colors : undefined });
       }
-      body.setAttribute("color", new Float32BufferAttribute(tint, 3));
-      bodies.push(body);
-      chimneys.push(place(side * (FACE + 2.4), high + 0.6, z0 + wide * (0.8 + Math.random())));
-      i += n;
+      yield;
     }
-  };
-  for (const hand of [-1, 1]) row(-hand, piece.number ? (hand === came ? FACE : -FACE) : -30, hand === goes ? L - FACE : L + FACE);
-  for (const [name, { places, colors }] of Object.entries(bays)) {
-    for (const { name: of, geometry } of kit[name]) {
-      many(geometry, mat[of], places, { colors: of === "plaster" || of === "trim_01" ? colors : undefined, cast: of === "trim_02" });
+    if (!piece.number) bodies.push(new BoxGeometry(14, 14, 2).translate(0, 7, -31));
+    bodies.forEach((b) => b.attributes.color || b.setAttribute("color", new Float32BufferAttribute(new Array(b.attributes.position.count * 3).fill(0.7), 3)));
+    walls = new Mesh(mergeGeometries(bodies), mat.wall);
+    walls.castShadow = walls.receiveShadow = true;
+    walls.renderOrder = 5; // mostly hidden behind the fronts, so it comes after them
+    group.add(walls);
+    many(shape.chimney, mat.curb, chimneys, { cast: true });
+
+    yield;
+
+    // ---- Lamps and strings of light bulbs ----
+    const posts = [];
+    for (let z = piece.number ? 7 : -9, k = 0; z < L - 3.5; z += 7.5, k += 1) {
+      if (!piece.number && z < 13 && z > 0) continue; // here he stands and waits, and the camera with him
+      const side = (k + piece.number) % 2 ? 1 : -1;
+      if (corners.some(([x, c]) => Math.sign(x) === side && Math.abs(c - z) < 0.5)) continue;
+      posts.push(place(side * (HALF + 0.52), CURB, z, Math.PI / 2));
+      lamps.push(new Vector3(side * (HALF + 0.52), CURB + 3.38, z));
     }
+    for (const { name, geometry } of kit.lamp) both(geometry, lightOf("lamp", name), mat[name], posts, 14, { cast: name === "iron" });
+    const strings = [];
+    for (let z = 16; z < L - 6; z += 17) strings.push(z);
+    many(shape.string, mat.iron, strings.map((z) => place(0, 0, z)));
+    many(shape.bulb, mat.bulb, strings.flatMap((z) => bulbs.map((b) => place(b.x, b.y - 0.05, z))), { receive: false });
+
+    yield;
+
+    // ---- What is in his way ----
+    const [crates, blocks, gates, lights] = [[], [], [], []];
+    for (const [x, z] of corners) lights.push(place(x, CURB + 0.8, z));
+    for (const r of piece.rows) {
+      if (r.kind === "hurdle") {
+        for (const x of [-1, 0, 1]) blocks.push(place(x * 1.4, 0, r.d, x * 0.03, 0.9, 0.62, 1));
+        for (const x of [-1, 1]) lights.push(place(x * 1.75, 0.76, r.d));
+      }
+      if (r.kind === "beam") {
+        gates.push(r.d);
+        for (const x of [-1.9, 1.9]) lights.push(place(x, 1.72, r.d - 0.4));
+      }
+      if (r.kind === "keys") r.lanes.forEach((l, i) => {
+        const x = -l * LANE;
+        const off = ((i * 37 + r.d * 13) % 10) / 10 - 0.5;
+        crates.push(place(x, 0, r.d, Math.PI + off * 0.12, 1.3, 1.35, 1.35), place(x + off * 0.06, 0.45, r.d + 0.02, Math.PI - off * 0.2, 1.25, 1.35, 1.3), place(x - off * 0.18, 0.9, r.d, off * 0.7, 1.02, 1.1, 1.1));
+        const sign = new Mesh(shape.word, word(r.words[i]));
+        sign.position.set(x + off * 0.06, 0.66, r.d - 0.262);
+        sign.rotation.y = Math.PI - off * 0.2;
+        group.add(sign);
+      });
+    }
+    both(kit.crate[0].geometry, lightOf("crate", "crate"), mat.crate, crates, 14, { cast: true });
+    many(shape.gatePipes, mat.steel, gates.map((z) => place(0, 0, z)), { cast: true });
+    many(shape.gatePlanks, mat.crate, gates.map((z) => place(0, 0, z)), { cast: true });
+    many(shape.gateBoard, mat.hazard, gates.map((z) => place(0, 1.36, z - 0.38)), { cast: true });
+
+    // ---- The end of the street: a wall of concrete and a board that shows the way ----
+    for (const x of [-1, 0, 1]) blocks.push(place(x * 1.44, 0, L + HALF + 0.4, x * -0.05, 0.92, 0.9, 1));
+    both(kit.barrier[0].geometry, lightOf("barrier", "barrier"), mat.barrier, blocks, 14, { cast: true });
+    const board = new Group();
+    board.position.set(0, 0.42, L + HALF + 0.75);
+    board.rotation.y = Math.PI;
+    const panel = new Mesh(shape.board, mat.iron);
+    panel.position.y = 1.55;
+    panel.castShadow = true;
+    const leds = new Mesh(shape.arrows, arrows[goes]);
+    leds.position.set(0, 1.55, 0.05);
+    board.add(panel, leds, new Mesh(shape.boardLeg, mat.steel));
+    group.add(board);
+    many(shape.light, mat.amber, lights, { receive: false });
+
+    coins = many(shape.coin, mat.gold, piece.coins.map((c) => place(-c.lane * LANE, c.y, c.d)), { cast: true });
   }
-  if (!piece.number) bodies.push(new BoxGeometry(14, 14, 2).translate(0, 7, -31));
-  bodies.forEach((b) => b.attributes.color || b.setAttribute("color", new Float32BufferAttribute(new Array(b.attributes.position.count * 3).fill(0.7), 3)));
-  const walls = new Mesh(mergeGeometries(bodies), mat.wall);
-  walls.castShadow = walls.receiveShadow = true;
-  group.add(walls);
-  many(shape.chimney, mat.curb, chimneys, { cast: true });
 
-  // ---- Lamps and strings of light bulbs ----
-  const posts = [];
-  for (let z = piece.number ? 7 : -9, k = 0; z < L - 3.5; z += 7.5, k += 1) {
-    if (!piece.number && z < 13 && z > 0) continue; // here he stands and waits, and the camera with him
-    const side = (k + piece.number) % 2 ? 1 : -1;
-    if (corners.some(([x, c]) => Math.sign(x) === side && Math.abs(c - z) < 0.5)) continue;
-    posts.push(place(side * (HALF + 0.52), CURB, z, Math.PI / 2));
-    lamps.push(new Vector3(side * (HALF + 0.52), CURB + 3.38, z));
-  }
-  for (const { name, geometry } of kit.lamp) many(geometry, mat[name], posts, { cast: name === "iron" });
-  const strings = [];
-  for (let z = 16; z < L - 6; z += 17) strings.push(z);
-  many(shape.string, mat.iron, strings.map((z) => place(0, 0, z)));
-  many(shape.bulb, mat.bulb, strings.flatMap((z) => bulbs.map((b) => place(b.x, b.y - 0.05, z))), { receive: false });
-
-  // ---- What is in his way ----
-  const [crates, blocks, gates, lights] = [[], [], [], []];
-  for (const [x, z] of corners) lights.push(place(x, CURB + 0.8, z));
-  for (const r of piece.rows) {
-    if (r.kind === "hurdle") {
-      for (const x of [-1, 0, 1]) blocks.push(place(x * 1.4, 0, r.d, x * 0.03, 0.9, 0.62, 1));
-      for (const x of [-1, 1]) lights.push(place(x * 1.75, 0.76, r.d));
-    }
-    if (r.kind === "beam") {
-      gates.push(r.d);
-      for (const x of [-1.9, 1.9]) lights.push(place(x, 1.72, r.d - 0.4));
-    }
-    if (r.kind === "keys") r.lanes.forEach((l, i) => {
-      const x = -l * LANE;
-      const off = ((i * 37 + r.d * 13) % 10) / 10 - 0.5;
-      crates.push(place(x, 0, r.d, Math.PI + off * 0.12, 1.3, 1.35, 1.35), place(x + off * 0.06, 0.45, r.d + 0.02, Math.PI - off * 0.2, 1.25, 1.35, 1.3), place(x - off * 0.18, 0.9, r.d, off * 0.7, 1.02, 1.1, 1.1));
-      const sign = new Mesh(shape.word, word(r.words[i]));
-      sign.position.set(x + off * 0.06, 0.66, r.d - 0.262);
-      sign.rotation.y = Math.PI - off * 0.2;
-      group.add(sign);
-    });
-  }
-  for (const { geometry } of kit.crate) many(geometry, mat.crate, crates, { cast: true });
-  many(shape.gatePipes, mat.steel, gates.map((z) => place(0, 0, z)), { cast: true });
-  many(shape.gatePlanks, mat.crate, gates.map((z) => place(0, 0, z)), { cast: true });
-  many(shape.gateBoard, mat.hazard, gates.map((z) => place(0, 1.36, z - 0.38)), { cast: true });
-
-  // ---- The end of the street: a wall of concrete and a board that shows the way ----
-  for (const x of [-1, 0, 1]) blocks.push(place(x * 1.44, 0, L + HALF + 0.4, x * -0.05, 0.92, 0.9, 1));
-  for (const { geometry } of kit.barrier) many(geometry, mat.barrier, blocks, { cast: true });
-  const board = new Group();
-  board.position.set(0, 0.42, L + HALF + 0.75);
-  board.rotation.y = Math.PI;
-  const panel = new Mesh(shape.board, mat.iron);
-  panel.position.y = 1.55;
-  panel.castShadow = true;
-  const leds = new Mesh(shape.arrows, arrows[goes]);
-  leds.position.set(0, 1.55, 0.05);
-  board.add(panel, leds, new Mesh(shape.boardLeg, mat.steel));
-  group.add(board);
-  many(shape.light, mat.amber, lights, { receive: false });
-
-  const coins = many(shape.coin, mat.gold, piece.coins.map((c) => place(-c.lane * LANE, c.y, c.d)), { cast: true });
   const spin = new Quaternion();
+  let sorted = null;
   return {
     group,
     lamps,
+    /** One more part of the street; true when nothing is left to do */
+    build() {
+      const { done } = steps.next();
+      group.updateMatrixWorld(true);
+      sorted = null;
+      return done;
+    },
     /** d: how far he is on this piece (may be less than nothing) */
     update(d, time) {
-      let [near, rest] = [0, 0];
-      tiles.forEach(([z], i) => (Math.abs(z - d) < 9 ? fine.setMatrixAt(near++, tilePlaces[i]) : plain.setMatrixAt(rest++, tilePlaces[i])));
-      if (fine.count !== near || fine.userData.first !== d >> 1) {
-        fine.count = near;
-        plain.count = rest;
-        fine.userData.first = d >> 1;
-        fine.instanceMatrix.needsUpdate = plain.instanceMatrix.needsUpdate = true;
+      const step = Math.round(d / 1.5);
+      if (step !== sorted) {
+        sorted = step;
+        for (const { fine, plain, places, reach } of pairs) {
+          let [near, rest] = [0, 0];
+          for (const p of places) {
+            if (Math.abs(p.elements[14] - step * 1.5 + 1) < reach) fine.setMatrixAt(near++, p);
+            else plain.setMatrixAt(rest++, p);
+          }
+          if (fine.count === near && !near) continue; // all of it is far away, as before
+          [fine.count, plain.count] = [near, rest];
+          fine.visible = near > 0;
+          plain.visible = rest > 0;
+          fine.instanceMatrix.needsUpdate = plain.instanceMatrix.needsUpdate = true;
+        }
       }
-      if (!coins) return;
+      if (!coins || Math.abs(d - piece.length / 2) > piece.length / 2 + 45) return;
       spin.setFromAxisAngle(up, time * 3.2);
       piece.coins.forEach((c, i) => coins.setMatrixAt(i, m4.compose(at.set(-c.lane * LANE, c.y, c.d), spin, size.setScalar(c.taken ? 0.0001 : 1))));
       coins.instanceMatrix.needsUpdate = true;
     },
     free() {
       made.forEach((o) => o.dispose());
-      walls.geometry.dispose();
+      walls?.geometry.dispose();
     },
   };
 }

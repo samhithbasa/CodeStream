@@ -1,5 +1,5 @@
 import {
-  DepthTexture, GLSL3, HalfFloatType, Matrix4, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, ShaderMaterial, UnsignedIntType, Vector2, Vector3, Vector4, WebGLRenderTarget,
+  DepthTexture, GLSL3, HalfFloatType, Matrix4, Mesh, NoBlending, OrthographicCamera, PlaneGeometry, RGBFormat, ShaderMaterial, UnsignedInt101111Type, UnsignedIntType, Vector2, Vector3, Vector4, WebGLRenderTarget,
 } from "three";
 
 // What happens to a picture of the street after it is drawn: reflections on the wet ground that are
@@ -34,13 +34,14 @@ export function createFilm(gl) {
     gl.render(quad, flat);
   };
   const target = (options) => new WebGLRenderTarget(4, 4, { type: HalfFloatType, depthBuffer: false, ...options });
-  const makePicture = (samples) => target({ depthBuffer: true, samples, depthTexture: new DepthTexture(4, 4, UnsignedIntType) });
+  // Colours in 32 bits instead of 64: half the traffic between the graphics card and its memory
+  const packed = { type: UnsignedInt101111Type, format: RGBFormat };
 
-  let picture = makePicture(4);
+  const picture = target({ ...packed, depthBuffer: true, depthTexture: new DepthTexture(4, 4, UnsignedIntType) });
   const air = target({ count: 2 });
-  const joined = target();
-  const glow = Array.from({ length: 5 }, () => target());
-  const glowUp = glow.slice(0, -1).map(() => target());
+  const joined = target(packed);
+  const glow = Array.from({ length: 5 }, () => target(packed));
+  const glowUp = glow.slice(0, -1).map(() => target(packed));
 
   const fx = pass({
     tColor: u(null), tDepth: u(null), sunMap: u(null), sunMatrix: u(new Matrix4()), toView: u(new Matrix4()), toScreen: u(new Matrix4()), toWorld: u(new Matrix4()), look: u(new Matrix4()),
@@ -87,7 +88,7 @@ export function createFilm(gl) {
         vec3 to = here / far;
         vec3 ray = reflect(to, n);
         float t = 0.12, before = 0.0;
-        for (int i = 0; i < 28; i++) {
+        for (int i = 0; i < 18; i++) {
           float s = t * (0.9 + 0.2 * jump);
           vec3 p = here + ray * s;
           vec4 c = toScreen * vec4(p, 1.0);
@@ -96,7 +97,7 @@ export function createFilm(gl) {
           float behind = viewAt(at).z - p.z;
           if (behind > 0.0 && behind < 0.25 + s * 0.3) {
             float a = before, b = s;
-            for (int k = 0; k < 5; k++) {
+            for (int k = 0; k < 4; k++) {
               float mid = (a + b) * 0.5;
               p = here + ray * mid;
               c = toScreen * vec4(p, 1.0);
@@ -110,7 +111,7 @@ export function createFilm(gl) {
             break;
           }
           before = s;
-          t = t * 1.2 + 0.03;
+          t = t * 1.34 + 0.05;
         }
       }
 
@@ -121,7 +122,7 @@ export function createFilm(gl) {
       way /= full;
       float end = min(full, 46.0);
       if (beams > 0.0) {
-        const int STEPS = 16;
+        const int STEPS = 9;
         float stride = end / float(STEPS);
         float lit = 0.0;
         for (int i = 0; i < STEPS; i++) {
@@ -180,26 +181,27 @@ export function createFilm(gl) {
       vec3 c = at(0.0, 0.0) * 0.25 + (at(-1.0, 0.0) + at(1.0, 0.0) + at(0.0, -1.0) + at(0.0, 1.0)) * 0.125 + (at(-1.0, -1.0) + at(1.0, -1.0) + at(-1.0, 1.0) + at(1.0, 1.0)) * 0.0625;
       gl_FragColor = vec4(texture2D(tSharp, vUv).rgb + c * 0.85, 1.0);
     }`);
-  const last = pass({ tColor: u(null), tGlow: u(null), bloom: u(0.3), time: u(0), texel: u(new Vector2()), smoothEdges: u(0) }, /* glsl */ `
+  const last = pass({ tColor: u(null), tGlow: u(null), bloom: u(0.3), time: u(0), texel: u(new Vector2()) }, /* glsl */ `
     varying vec2 vUv;
     uniform sampler2D tColor, tGlow;
-    uniform float bloom, time, smoothEdges;
+    uniform float bloom, time;
     uniform vec2 texel;
     float bright(vec3 c) { float l = dot(c, vec3(0.3, 0.59, 0.11)); return l / (1.0 + l); }
     vec3 see(vec2 off) { return texture2D(tColor, vUv + off * texel).rgb; }
     // FXAA: looks along an edge and mixes a little of both sides
     vec3 edges() {
       vec3 m = see(vec2(0.0));
-      if (smoothEdges < 0.5) return m;
       float a = bright(see(vec2(-1, -1))), b = bright(see(vec2(1, -1))), c = bright(see(vec2(-1, 1))), d = bright(see(vec2(1, 1))), l = bright(m);
       float low = min(l, min(min(a, b), min(c, d))), high = max(l, max(max(a, b), max(c, d)));
+      // Fine detail is lifted a little, so that fewer pixels still look sharp
+      m *= clamp(1.0 + (l - (a + b + c + d) * 0.25) * 1.5, 0.78, 1.22);
       if (high - low < 0.03) return m;
       vec2 way = vec2((c + d) - (a + b), (a + c) - (b + d));
       way = clamp(way / (min(abs(way.x), abs(way.y)) + max((a + b + c + d) * 0.03, 0.008)), -8.0, 8.0);
       vec3 near = 0.5 * (see(way * -0.1667) + see(way * 0.1667));
       vec3 wide = near * 0.5 + 0.25 * (see(way * -0.5) + see(way * 0.5));
       float w = bright(wide);
-      return w < low || w > high ? near : wide;
+      return mix(w < low || w > high ? near : wide, m, 0.25);
     }
     void main() {
       vec3 c = edges() + texture2D(tGlow, vUv).rgb * bloom;
@@ -213,7 +215,6 @@ export function createFilm(gl) {
 
   const size = new Vector2();
   const film = {
-    level: 2, // 2 everything, 1 edges smoothed the cheap way, 0 no reflections and no beams
     resize() {
       gl.getDrawingBufferSize(size);
       const [w, h] = [Math.max(8, size.x), Math.max(8, size.y)];
@@ -222,17 +223,6 @@ export function createFilm(gl) {
       air.setSize(Math.ceil(w / 2), Math.ceil(h / 2));
       glow.forEach((t, i) => t.setSize(Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1))));
       glowUp.forEach((t, i) => t.setSize(Math.max(2, w >> (i + 1)), Math.max(2, h >> (i + 1))));
-    },
-    lower() {
-      if (!film.level) return false;
-      film.level -= 1;
-      if (film.level === 1) {
-        picture.depthTexture.dispose();
-        picture.dispose();
-        picture = makePicture(0);
-        film.resize();
-      }
-      return true;
     },
     compile(scene, camera) {
       gl.setRenderTarget(picture);
@@ -259,8 +249,8 @@ export function createFilm(gl) {
       f.lampColor.value.copy(look.lampColor);
       look.lamps.forEach((l, i) => f.lamps.value[i].copy(l));
       f.haze.value = look.haze;
-      f.mirror.value = film.level > 0 ? 1 : 0;
-      f.beams.value = film.level > 0 && f.sunMap.value ? 1 : 0;
+      f.mirror.value = 1;
+      f.beams.value = f.sunMap.value ? 1 : 0;
       f.time.value = time;
       draw(fx, air);
 
@@ -287,7 +277,6 @@ export function createFilm(gl) {
       last.uniforms.tColor.value = joined.texture;
       last.uniforms.tGlow.value = from.texture;
       last.uniforms.bloom.value = look.bloom;
-      last.uniforms.smoothEdges.value = film.level < 2 ? 1 : 0;
       last.uniforms.texel.value.set(1 / joined.width, 1 / joined.height);
       last.uniforms.time.value = time % 10;
       draw(last, null);
