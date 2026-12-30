@@ -414,9 +414,11 @@ export default function Playground() {
         </section>
         <AiPanel open={showAi} onClose={() => setShowAi(false)} mode="frontend" hint="Describe a page or a change, or attach a picture of a design. Your HTML, CSS and JavaScript are sent along with the question."
           getContext={() => Object.values(project.current.files).flatMap((g) => Object.entries(g).map(([f, t]) => `--- ${f} ---\n${t}`)).join("\n\n")}
-          onUse={(text, lang) => {
+          onUse={(text, lang, file) => {
             const kind = { html: "html", css: "css", js: "js", javascript: "js" }[lang] ?? kindOf(activeRef.current) ?? "html";
-            if (kindOf(activeRef.current) !== kind) open(kind === "html" ? pageRef.current : Object.keys(project.current.files[kind])[0]);
+            const named = file.split("/").pop();
+            if (kindOf(named) && Object.hasOwn(project.current.files[kindOf(named)], named)) named !== activeRef.current && open(named);
+            else if (kindOf(activeRef.current) !== kind) open(kind === "html" ? pageRef.current : Object.keys(project.current.files[kind])[0]);
             replaceAll(view.current, text);
             toast(`The code is in ${activeRef.current}. Ctrl + Z brings yours back.`);
           }} />

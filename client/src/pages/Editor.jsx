@@ -377,7 +377,7 @@ export default function Editor() {
           </section>
         </div>
         <svg className="thread" aria-hidden="true"><path ref={thread} /></svg>
-        <AiPanel open={showAi} onClose={() => setShowAi(false)} mode="code" hint="Ask about the code in the editor. It can explain it, look for a mistake, or write the next part. Your code is sent along with the question."
+        <AiPanel open={showAi} onClose={() => setShowAi(false)} mode="code" lang={lang} hint="Ask about the code in the editor. It can explain it, look for a mistake, or write the next part. Your code is sent along with the question."
           getContext={code} onUse={(text) => (replaceAll(view.current, text), toast("The code is in the editor. Ctrl + Z brings yours back."))} />
       </div>
       <SaveFolder ref={folder} />

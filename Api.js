@@ -20,7 +20,8 @@ const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 const { google } = require('googleapis');
 const url = require('url');
-const Groq = require("groq-sdk");
+const { assist } = require('./assistant');
+const { javaClasses } = require('./javaClasses');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -1055,11 +1056,11 @@ app.post("/lint", async (req, res) => {
     if (lang === "Python") {
         tempFile = path.join(tempDir, `${id}.py`);
         fs.writeFileSync(tempFile, code);
-        command = `python -m py_compile "${tempFile}"`;
+        command = `${os.platform() === "win32" ? "python" : "python3"} -m py_compile "${tempFile}"`;
     } else if (lang === "Cpp" || lang === "C") {
-        tempFile = path.join(tempDir, `${id}.cpp`);
+        tempFile = path.join(tempDir, `${id}.${lang === "C" ? "c" : "cpp"}`);
         fs.writeFileSync(tempFile, code);
-        command = `g++ -fsyntax-only "${tempFile}"`;
+        command = `${lang === "C" ? "gcc" : "g++ -std=gnu++17"} -fsyntax-only "${tempFile}"`;
     } else if (lang === "Java") {
         const classMatch = code.match(/public\s+class\s+([a-zA-Z0-9_$]+)/);
         const className = classMatch ? classMatch[1] : "TempClass";
@@ -1594,13 +1595,6 @@ wss.on('connection', (ws) => {
     function analyzeJavaCode(code) {
         console.log('🔍 [DEBUG] Analyzing Java code structure');
 
-        // Check for multiple classes
-        const classMatches = code.match(/class\s+(\w+)/g);
-        if (classMatches && classMatches.length > 1) {
-            console.log('⚠️ [DEBUG] Multiple classes found:', classMatches);
-            return { hasMultipleClasses: true, classes: classMatches };
-        }
-
         // Check for main method
         const hasMainMethod = /public\s+static\s+void\s+main\s*\(/.test(code);
 
@@ -1624,10 +1618,6 @@ wss.on('connection', (ws) => {
         if (analysis.hasClass && analysis.hasMainMethod) {
             console.log('✅ [DEBUG] Code already has class with main method');
 
-            // Ensure class is public
-            if (!code.includes('public class')) {
-                code = code.replace(/class\s+(\w+)/, 'public class $1');
-            }
             return code;
         }
 
@@ -1748,7 +1738,7 @@ wss.on('connection', (ws) => {
 
                 // Use full path if Node still can't find gcc by name
                 command = 'gcc';
-                args = [filename, '-o', executable];
+                args = [filename, '-o', executable, '-lm'];
                 console.log('⚙️ [DEBUG] C compile command:', command, args);
                 break;
 
@@ -1761,7 +1751,7 @@ wss.on('connection', (ws) => {
                 const cppExecutable = path.join(workDir, `code-${timestamp}.exe`);
 
                 command = 'g++';
-                args = [filename, '-o', cppExecutable];
+                args = ['-std=gnu++17', filename, '-o', cppExecutable];
                 console.log('⚙️ [DEBUG] C++ compile command:', command, args);
                 break;
 
@@ -1781,11 +1771,11 @@ wss.on('connection', (ws) => {
             case 'Java':
                 console.log('☕ [DEBUG] Processing Java code');
                 const fixedJavaCode = fixJavaCode(code);
-                const classNameMatch = fixedJavaCode.match(/class\s+(\w+)/);
-                currentJavaClassName = classNameMatch ? classNameMatch[1] : 'Main';
+                const javaNames = javaClasses(fixedJavaCode);
+                currentJavaClassName = javaNames.main;
                 console.log('📛 [DEBUG] Java class name:', currentJavaClassName);
 
-                filename = path.join(workDir, `${currentJavaClassName}.java`);
+                filename = path.join(workDir, `${javaNames.file}.java`);
                 fs.writeFileSync(filename, fixedJavaCode);
                 console.log('📝 [DEBUG] Java file created:', filename);
 
@@ -2023,164 +2013,7 @@ wss.on('connection', (ws) => {
     }
 });
 
-// AI Provider Setup
-let currentGroqKeyIndex = 0;
-
-app.post('/api/ai/generate', async (req, res) => {
-    try {
-        const { prompt, context, mode, image } = req.body;
-
-        const keysString = process.env.GROQ_API_KEYS || process.env.GROQ_API_KEY || '';
-        if (!keysString) {
-            return res.status(500).json({ error: 'The assistant is not set up on this server yet.' });
-        }
-        const keys = keysString.split(',').map(k => k.trim()).filter(k => k);
-        if (keys.length === 0) {
-            return res.status(500).json({ error: 'The assistant is not set up on this server yet.' });
-        }
-
-        let systemInstruction = "";
-        if (mode === 'frontend') {
-            systemInstruction = "You are an expert frontend developer AI assistant directly integrated into a Web Playground. The user will provide their current HTML, CSS, and JS code as context. Answer their questions, provide UI/UX improvements, or generate code. Return code wrapped in markdown blocks.";
-        } else {
-            systemInstruction = "You are an expert software engineer AI assistant directly integrated into an IDE. The user will provide their current C, C++, Java, Python, or JS code as context. Answer their questions, debug their code, or write code for them. Return code wrapped in markdown blocks.";
-        }
-
-        let userPrompt = prompt || 'Recreate this UI design exactly.';
-        if (image && mode === 'frontend') {
-            userPrompt += `\n\nIMPORTANT: Recreate the UI design in this screenshot/image. Generate the complete HTML and CSS code to implement this exact visual design. Wrap the files in markdown code blocks. DO NOT just transcribe or describe the image; generate the actual code files (e.g., <!-- index.html --> and <!-- style.css -->).`;
-        } else if (image) {
-            userPrompt += `\n\nIMPORTANT: Analyze the image contents to help with the code. DO NOT transcribe or describe the image; write the actual code.`;
-        }
-
-        const fullPrompt = `CURRENT CODE CONTEXT:\n${context || 'No code provided.'}\n\nUSER PROMPT:\n${userPrompt}`;
-
-        const messages = [
-            { role: 'system', content: systemInstruction }
-        ];
-
-        if (image && image.data && image.mimeType) {
-            messages.push({
-                role: 'user',
-                content: [
-                    { type: 'text', text: fullPrompt },
-                    {
-                        type: 'image_url',
-                        image_url: {
-                            url: `data:${image.mimeType};base64,${image.data}`
-                        }
-                    }
-                ]
-            });
-        } else {
-            messages.push({
-                role: 'user',
-                content: fullPrompt
-            });
-        }
-
-        let streamResult;
-        let success = false;
-        let lastError = null;
-
-        const startIndex = currentGroqKeyIndex;
-        for (let i = 0; i < keys.length; i++) {
-            const attemptIndex = (startIndex + i) % keys.length;
-            const apiKey = keys[attemptIndex];
-            console.log(`[AI] Attempting AI generation with Groq API Key index: ${attemptIndex}`);
-
-            const primaryModel = image ? "meta-llama/llama-4-scout-17b-16e-instruct" : "llama-3.3-70b-versatile";
-            const fallbackModel = image ? "meta-llama/llama-4-scout-17b-16e-instruct" : "llama-3.1-8b-instant";
-
-            try {
-                const groq = new Groq({ apiKey });
-
-                try {
-                    console.log(`[AI] Calling Groq with primary model: ${primaryModel}`);
-                    streamResult = await groq.chat.completions.create({
-                        messages: messages,
-                        model: primaryModel,
-                        temperature: 0.7,
-                        max_completion_tokens: 8192,
-                        stream: true
-                    });
-                    success = true;
-                    currentGroqKeyIndex = (attemptIndex + 1) % keys.length;
-                    console.log(`[AI] Successfully started generation with key index: ${attemptIndex} and model: ${primaryModel}`);
-                    break;
-                } catch (streamError) {
-                    console.warn(`[AI] ${primaryModel} failed with key index ${attemptIndex}, attempting fallback to ${fallbackModel}:`, streamError.message);
-
-                    streamResult = await groq.chat.completions.create({
-                        messages: messages,
-                        model: fallbackModel,
-                        temperature: 0.7,
-                        max_completion_tokens: 8192,
-                        stream: true
-                    });
-                    success = true;
-                    currentGroqKeyIndex = (attemptIndex + 1) % keys.length;
-                    console.log(`[AI] Successfully started generation with fallback model: ${fallbackModel} and key index: ${attemptIndex}`);
-                    break;
-                }
-            } catch (err) {
-                console.error(`[AI] Error with API Key index ${attemptIndex}:`, err.message || err);
-                lastError = err;
-            }
-        }
-
-        if (!success) {
-            throw lastError || new Error("All configured Groq API keys failed.");
-        }
-
-        // Set up SSE streaming headers (only when we successfully got the streamResult)
-        res.setHeader('Content-Type', 'text/event-stream');
-        res.setHeader('Cache-Control', 'no-cache');
-        res.setHeader('Connection', 'keep-alive');
-        res.flushHeaders();
-
-        // Consume the stream inside its own try-catch so mid-stream
-        // parsing failures (e.g. "Failed to parse stream") are caught
-        // gracefully instead of crashing the Node process.
-        try {
-            for await (const chunk of streamResult) {
-                const chunkText = chunk.choices[0]?.delta?.content || '';
-                if (chunkText) {
-                    res.write(`data: ${JSON.stringify({ token: chunkText })}\r\n\r\n`);
-                    if (res.flush) res.flush();
-                }
-            }
-
-            res.write(`data: ${JSON.stringify({ done: true })}\r\n\r\n`);
-            res.end();
-        } catch (streamError) {
-            console.error('[AI] Stream consumption error (server kept alive):', streamError.message || streamError);
-            const streamErrMsg = `AI stream error: ${streamError.message || 'Unknown error'}`;
-            try {
-                res.write(`data: ${JSON.stringify({ error: streamErrMsg })}\r\n\r\n`);
-                res.end();
-            } catch (writeErr) {
-                console.error('[AI] Failed to write stream error to client:', writeErr.message);
-            }
-        }
-
-
-    } catch (error) {
-        console.error('AI Generation Error:', error);
-        let errorMessage = 'Failed to generate AI response. ';
-        if (error.status === 429) {
-            errorMessage = 'API Rate limit exceeded. Try again in a minute.';
-        } else if (error.message) {
-            errorMessage += error.message;
-        }
-        if (res.headersSent) {
-            res.write(`data: ${JSON.stringify({ error: errorMessage })}\n\n`);
-            res.end();
-        } else {
-            res.status(500).json({ error: errorMessage });
-        }
-    }
-});
+app.post('/api/ai/generate', assist);
 
 app.get('*', (req, res) => {
     sendSite(res, 404); // the page itself says that nothing is here

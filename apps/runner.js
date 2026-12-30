@@ -129,7 +129,7 @@ function createRunner({ openDb, closeDb }) {
         });
     }
 
-    async function begin(me, { files, env, db }) {
+    async function begin(me, { files, env: envOf, db }) {
         const turn = (me.turn = (me.turn || 0) + 1);
         const alive = () => { if (me.turn !== turn) throw new Error('Stopped'); };
         const kind = kindOf(files);
@@ -153,9 +153,10 @@ function createRunner({ openDb, closeDb }) {
         const base = safeOptions(home);
         if (base.uid !== undefined) spawnSync('chown', ['-R', `${base.uid}:${base.gid}`, dir]);
         const port = await freePort();
-        const uri = await openDb(me.key, db);
+        const env = envOf(); // read only now, so its secrets are not kept in memory
+        const uri = env.MONGODB_URI || await openDb(me.key, db);
         const libs = [path.join(home, '.packages'), path.join(RUNTIME, 'python', 'lib')].join(path.delimiter);
-        const options = { ...base, env: { ...env, ...base.env, NODE_ENV: 'production', PYTHONPATH: libs, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', MONGODB_URI: env.MONGODB_URI || uri, PORT: String(port), HOST: '127.0.0.1' } };
+        const options = { ...base, env: { ...env, ...base.env, NODE_ENV: 'production', PYTHONPATH: libs, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', MONGODB_URI: uri, PORT: String(port), HOST: '127.0.0.1' } };
 
         let command, args;
         const install = async (work) => {

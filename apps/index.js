@@ -7,6 +7,8 @@ const { getDb } = require('../db');
 const { apps } = require('../store');
 const { createDbGateway } = require('./dbGateway');
 const { createRunner, kindOf } = require('./runner');
+const { seal, unseal, isSealed } = require('./vault');
+const ownDb = require('./ownDb');
 
 const ADDRESS = /^\/app\/([a-z0-9]{12})(?:~([a-z0-9]{24}))?(\/[^?]*)?(\?.*)?$/;
 const APART = 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads';
@@ -60,7 +62,20 @@ async function find(url) {
     if (!version) return { missing: true };
     return { app, version, key: key ? `${id}~d` : id, base: `/app/${id}${key ? `~${key}` : ''}`, path, query };
 }
-const wake = (found) => runner.wake(found.key, { files: found.version.files, env: found.app.env || {}, db: databaseOf(found.app.id) });
+/** The settings of an app as its program gets them */
+const envOf = (app) => {
+    const env = Object.fromEntries(Object.entries(app.env || {}).map(([name, value]) => [name, unseal(value, app.id)]));
+    if (app.ownDb) env.MONGODB_URI = unseal(app.ownDb.address, app.id);
+    return env;
+};
+/** The database of an app: the one of its owner, or the part of ours that belongs to it */
+const dataOf = async (app) => (app.ownDb ? ownDb.reach(unseal(app.ownDb.address, app.id)) : getDb().client.db(databaseOf(app.id)));
+async function emptyOurs(id) {
+    // The database user may not drop a whole database; one without lists disappears by itself
+    const db = getDb().client?.db(databaseOf(id));
+    for (const { name } of db ? await db.listCollections({}, { nameOnly: true }).toArray() : []) if (!name.startsWith('system.')) await db.dropCollection(name);
+}
+const wake = (found) => runner.wake(found.key, { files: found.version.files, env: () => envOf(found.app), db: databaseOf(found.app.id) });
 const hasServer = (version) => Boolean(kindOf(version.files));
 
 /** Everything under /app/. It comes before all other parts of the server, because it passes requests on as they are. */
@@ -213,7 +228,7 @@ function routes(app, { authenticateToken, authenticateAdmin, isAdmin }) {
     };
     const addressOf = (req, a) => `${req.protocol}://${req.headers.host}/app/${a.id}/`;
     const outline = (req, a) => ({ id: a.id, name: a.name, createdAt: a.createdAt, updatedAt: a.updatedAt, kind: kindOf(a.files) || 'react', live: a.live ? { at: a.live.at, url: addressOf(req, a) } : null });
-    const full = (req, a) => ({ ...outline(req, a), files: a.files, envNames: Object.keys(a.env || {}) });
+    const full = (req, a) => ({ ...outline(req, a), files: a.files, envNames: Object.keys(a.env || {}), ownDb: a.ownDb ? { host: a.ownDb.host, database: a.ownDb.database } : null });
 
     async function save(req) {
         const { files, client } = checked(req.body);
@@ -224,6 +239,7 @@ function routes(app, { authenticateToken, authenticateAdmin, isAdmin }) {
             ...(mine || { id: letters(12), userId: String(req.user.userId), draftKey: letters(24), env: {}, live: null, draft: null, createdAt: new Date() }),
             name: String(req.body.name || mine?.name || 'Untitled app').trim().slice(0, 80) || 'Untitled app', files, updatedAt: new Date()
         };
+        for (const [name, value] of Object.entries(next.env || {})) if (!isSealed(value)) next.env = { ...next.env, [name]: seal(value, next.id) }; // from before values were encrypted
         return { next, client };
     }
 
@@ -252,14 +268,14 @@ function routes(app, { authenticateToken, authenticateAdmin, isAdmin }) {
         const server = kindOf(req.body.files || {});
         if (server && !(await allowed(req, res))) return;
         const { next, client } = await save(req);
-        const print = sha([Object.entries(next.files).filter(([n]) => n.startsWith('server/')).sort(), next.env]);
+        const print = sha([Object.entries(next.files).filter(([n]) => n.startsWith('server/')).sort(), next.env, next.ownDb]);
         const key = `${next.id}~d`;
         const same = next.draft?.print === print && !req.body.restart;
         next.draft = { files: next.files, client, print };
         await put(next);
         if (server) {
             if (!same || runner.state(key).status === 'failed') runner.stop(key);
-            runner.wake(key, { files: next.files, env: next.env, db: databaseOf(next.id), fresh: true }).catch(() => {});
+            runner.wake(key, { files: next.files, env: () => envOf(next), db: databaseOf(next.id), fresh: true }).catch(() => {});
         } else runner.stop(key);
         res.json({ ...full(req, next), preview: `/app/${next.id}~${next.draftKey}/` });
     }));
@@ -275,7 +291,7 @@ function routes(app, { authenticateToken, authenticateAdmin, isAdmin }) {
         if (server) {
             // The link is handed out only when the app has really started
             try {
-                await runner.wake(next.id, { files: next.files, env: next.env, db: databaseOf(next.id), fresh: true });
+                await runner.wake(next.id, { files: next.files, env: () => envOf(next), db: databaseOf(next.id), fresh: true });
             } catch (error) {
                 // Published, and it wakes with its first visit
                 if (error.crowded) return res.json(full(req, next));
@@ -296,9 +312,10 @@ function routes(app, { authenticateToken, authenticateAdmin, isAdmin }) {
         if (req.body.env) {
             const { name, value } = req.body.env;
             if (!/^[A-Za-z_]\w{0,60}$/.test(name || '') || ['PORT', 'HOST', 'PATH', 'HOME', 'NODE_OPTIONS', 'LD_PRELOAD', 'PYTHONPATH'].includes(name)) return res.status(400).json({ error: 'This name cannot be used. Letters, numbers and _ are fine.' });
+            if (name === 'MONGODB_URI' && value !== null) return res.status(400).json({ error: 'Your own database has its own field, further down on this page.' });
             next.env = { ...a.env };
             if (value === null) delete next.env[name];
-            else next.env[name] = String(value ?? '').slice(0, 4000);
+            else next.env[name] = seal(String(value ?? '').slice(0, 4000), a.id);
             for (const key of [a.id, `${a.id}~d`]) runner.stop(key, 'Settings changed');
         }
         return res.json(full(req, await put(next)));
@@ -307,10 +324,35 @@ function routes(app, { authenticateToken, authenticateAdmin, isAdmin }) {
         for (const key of [a.id, `${a.id}~d`]) runner.forget(key);
         near.delete(a.id);
         await apps.remove(a.id);
-        // The database user may not drop a whole database; one without lists disappears by itself
-        const db = getDb().client?.db(databaseOf(a.id));
-        for (const { name } of db ? await db.listCollections({}, { nameOnly: true }).toArray() : []) if (!name.startsWith('system.')) await db.dropCollection(name);
+        await emptyOurs(a.id); // a database of its owner is never touched here
     };
+    // Use the owner's MongoDB. What the app has stored with us moves there, and is then deleted here.
+    app.put('/api/apps/:id/database', authenticateToken, route(async (req, res) => {
+        const a = await own(req, res);
+        if (!a || !(await allowed(req, res))) return undefined;
+        const { uri, host, database } = ownDb.readAddress(req.body.address, a.id);
+        await ownDb.tryOut(uri);
+        for (const key of [a.id, `${a.id}~d`]) runner.stop(key, 'The database changed');
+        let copied = 0;
+        if (!a.ownDb) {
+            try {
+                copied = await ownDb.copy(getDb().client.db(databaseOf(a.id)), await ownDb.reach(uri));
+            } catch (error) {
+                console.error('Apps: moving the data failed:', error.message);
+                throw Object.assign(new Error('Your data could not be moved, so nothing was changed here. The new database may hold a part of it; empty it and try again.'), { say: true });
+            }
+        }
+        const { MONGODB_URI, ...env } = a.env || {};
+        const next = await put({ ...a, env, ownDb: { address: seal(uri, a.id), host, database }, updatedAt: new Date() });
+        if (copied !== null && !a.ownDb) await emptyOurs(a.id);
+        return res.json({ ...full(req, next), copied });
+    }));
+    app.delete('/api/apps/:id/database', authenticateToken, route(async (req, res) => {
+        const a = await own(req, res);
+        if (!a) return;
+        for (const key of [a.id, `${a.id}~d`]) runner.stop(key, 'The database changed');
+        res.json(full(req, await put({ ...a, ownDb: null, updatedAt: new Date() })));
+    }));
     app.delete('/api/apps/:id', authenticateToken, route(async (req, res) => { const a = await own(req, res); if (a) { await remove(a); res.json({ success: true }); } }));
     app.post('/api/apps/:id/unpublish', authenticateToken, route(async (req, res) => { const a = await own(req, res); if (a) { runner.stop(a.id); res.json(full(req, await put({ ...a, live: null }))); } }));
     app.get('/api/apps/:id/log', authenticateToken, route(async (req, res) => {
@@ -323,8 +365,8 @@ function routes(app, { authenticateToken, authenticateAdmin, isAdmin }) {
     app.get('/api/apps/:id/data', authenticateToken, route(async (req, res) => {
         const a = await own(req, res);
         if (!a) return;
-        const db = getDb().client.db(databaseOf(a.id));
-        const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name).filter((n) => !n.startsWith('system.')).sort();
+        const db = await dataOf(a);
+        const names = (await ownDb.listsOf(db)).sort();
         const lists = await Promise.all(names.slice(0, 50).map(async (name) => ({ name, count: await db.collection(name).estimatedDocumentCount() })));
         const shown = names.includes(req.query.collection) ? req.query.collection : names[0];
         res.json({ lists, shown: shown || null, documents: shown ? await db.collection(shown).find().sort({ $natural: -1 }).limit(50).toArray() : [] });
@@ -332,7 +374,7 @@ function routes(app, { authenticateToken, authenticateAdmin, isAdmin }) {
     app.delete('/api/apps/:id/data/:collection', authenticateToken, route(async (req, res) => {
         const a = await own(req, res);
         if (!a) return;
-        await getDb().client.db(databaseOf(a.id)).collection(req.params.collection).deleteMany({});
+        await (await dataOf(a)).collection(req.params.collection).deleteMany({});
         res.json({ success: true });
     }));
 

@@ -6,15 +6,23 @@ import "./AiPanel.css";
 const inline = (text) => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).map((bit, i) =>
   bit.startsWith("`") && bit.length > 2 ? <code key={i}>{bit.slice(1, -1)}</code> : bit.startsWith("**") && bit.length > 4 ? <strong key={i}>{bit.slice(2, -2)}</strong> : bit);
 
+const FILE = /[\w@./-]*[\w-]\.(?:html|css|jsx?|py|json|txt)\b/g;
+/** Without a name after ```, the file is often named in the line above or in the first comment */
+const nameOf = (before, code) => (before.trim().split("\n").at(-1).match(FILE) ?? code.split("\n", 1)[0].match(/^\s*(?:\/\/|#|\/\*|<!--)\s*([\w@./-]+\.\w+)/)?.slice(1))?.at(-1) ?? "";
+
 function Answer({ text, onUse, done }) {
   // ``` splits the answer into words and code; an unfinished block is shown while it arrives
-  return text.split("```").map((part, i) => {
+  return text.split("```").map((part, i, all) => {
     if (i % 2) {
-      const [, lang, code] = part.match(/^([\w+#-]*)\n?([\s\S]*)$/);
+      // The first line may also name the file: ```jsx client/src/App.jsx
+      const [, lang, given, body] = part.match(/^([\w+#-]*)(?:[ \t:]+([\w@./-]+)[ \t]*(?=\n))?\n?([\s\S]*)$/);
+      const inside = given ? null : body.match(/^\s*([\w@./-]*[\w-]\.(?:html|css|jsx?|py|json|txt))[ \t]*\n/); // some models write the name as the first line
+      const code = inside ? body.slice(inside[0].length) : body;
+      const file = given || inside?.[1] || nameOf(all[i - 1], code);
       return (
         <div className="ai-code" key={i}>
-          <div><span>{lang || "code"}</span>
-            {done && <><button onClick={() => navigator.clipboard.writeText(code).then(() => toast("Code copied."))}><Copy size={14} /> Copy</button><button onClick={() => onUse(code.replace(/\n$/, ""), lang.toLowerCase())}><Pen size={14} /> Use this code</button></>}
+          <div><span>{file || lang || "code"}</span>
+            {done && <><button onClick={() => navigator.clipboard.writeText(code).then(() => toast("Code copied."))}><Copy size={14} /> Copy</button><button onClick={() => onUse(code.replace(/\n$/, ""), lang.toLowerCase(), file)}><Pen size={14} /> Use this code</button></>}
           </div>
           <pre data-lenis-prevent><code>{code}</code></pre>
         </div>
@@ -29,8 +37,8 @@ function Answer({ text, onUse, done }) {
   });
 }
 
-/** `mode` is "frontend" or "code"; getContext() gives the code on screen; onUse(code, lang) puts an answer into it */
-export default function AiPanel({ open, onClose, mode, getContext, onUse, hint }) {
+/** `mode` is "code", "frontend" or "studio", `lang` the language of the code editor; getContext() gives the code on screen; onUse(code, lang, file) puts an answer into it */
+export default function AiPanel({ open, onClose, mode, lang, getContext, onUse, hint }) {
   const [talk, setTalk] = useState([]);
   const [text, setText] = useState("");
   const [picture, setPicture] = useState(null);
@@ -64,7 +72,7 @@ export default function AiPanel({ open, onClose, mode, getContext, onUse, hint }
     const show = (extra) => setTalk((all) => all.map((m, i) => (i === at ? { text: got, ...extra } : m)));
     try {
       stop.current = new AbortController();
-      const answer = await fetch("/api/ai/generate", { method: "POST", signal: stop.current.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, context: getContext(), mode, image }) });
+      const answer = await fetch("/api/ai/generate", { method: "POST", signal: stop.current.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, context: getContext(), mode, lang, image }) });
       if (!answer.ok) throw new Error((await answer.json().catch(() => null))?.error || "The assistant is not available right now.");
       const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
       let rest = "";

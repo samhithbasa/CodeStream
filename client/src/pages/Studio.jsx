@@ -416,12 +416,26 @@ export default function Studio() {
               </div>
               {tab === "log" && <Log server={server} />}
               {tab === "data" && <Data id={app.current.id} running={running} />}
-              {tab === "settings" && <Settings id={app.current.id} onChanged={() => setAddress(null)} />}
+              {tab === "settings" && <Settings id={app.current.id} onChanged={() => setAddress(null)} onRefused={refused} />}
             </div>
           </section>
-          <AiPanel open={showAi} onClose={() => setShowAi(false)} mode="code" hint="Ask about your app, or describe a change. Its files are sent along with the question."
+          <AiPanel open={showAi} onClose={() => setShowAi(false)} mode="studio" hint="Ask about your app, or describe a change. Its files are sent along with the question."
             getContext={() => Object.entries(files).map(([f, t]) => `--- ${f}${f === activeRef.current ? " (open)" : ""} ---\n${t}`).join("\n\n")}
-            onUse={(text) => (replaceAll(view.current, text), toast(`The code is in ${activeRef.current}. Ctrl + Z brings yours back.`))} />
+            onUse={(text, lang, file) => {
+              if (NAME.test(file) && files[file] === undefined) {
+                files[file] = text;
+                list();
+                open(file);
+                changed();
+                return toast(`${file} is added.`);
+              }
+              const kind = { javascript: "js", js: "js", jsx: "jsx", python: "py", py: "py", css: "css", html: "html", json: "json" }[lang];
+              if (files[file] === undefined && kind && !activeRef.current.endsWith(`.${kind}`)) return toast(`Open the .${kind} file this belongs to, then press the button again.`, true);
+              if (files[file] !== undefined && file !== activeRef.current) open(file);
+              replaceAll(view.current, text);
+              toast(`The code is in ${activeRef.current}. Ctrl + Z brings yours back.`);
+              return undefined;
+            }} />
         </div>
       )}
       <SaveFolder ref={folder} />
@@ -488,27 +502,65 @@ function Data({ id, running }) {
   );
 }
 
-function Settings({ id, onChanged }) {
+/** The app's data can live in a MongoDB that belongs to the visitor */
+function OwnDatabase({ id, own, onDone, onRefused }) {
+  const [address, setAddress] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const connect = async (e) => {
+    e.preventDefault();
+    if (!address.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const a = await api(`/api/apps/${id}/database`, { method: "PUT", body: { address } });
+      setAddress("");
+      onDone(a);
+      toast(a.copied === null ? "Connected. It already holds data, so what is in our database was not moved." : a.copied ? `Connected. ${a.copied === 1 ? "1 entry" : `${a.copied} entries`} moved to your database.` : "Connected. The app uses your database from the next start.");
+    } catch (x) {
+      if (x.data?.permission) onRefused(x);
+      else setError(x.message);
+    }
+    setBusy(false);
+  };
+  const back = async () => {
+    if (!(await ask({ title: "Use the CodeStream database again?", text: "Your own database keeps its data, but the app no longer sees it.", yes: "Switch back" }))) return;
+    api(`/api/apps/${id}/database`, { method: "DELETE" }).then((a) => (onDone(a), toast("The app uses our database from the next start."))).catch((x) => toast(x.message, true));
+  };
+  if (own) return <><h3>Your own database</h3><p>This app keeps its data in <b>{own.database}</b> at <b>{own.host}</b>. Your code does not change: the address is in MONGODB_URI.</p><button className="btn" onClick={back}>Use the CodeStream database</button></>;
+  return (
+    <><h3>Your own database</h3><p>Keep the data of this app in your own MongoDB, for example a free one at MongoDB Atlas. What the app has stored so far moves there and is deleted here.</p>
+      <form className="own-db" onSubmit={connect}>
+        <input className="input" type="password" autoComplete="new-password" aria-label="Address of your MongoDB" aria-invalid={Boolean(error)} placeholder="mongodb+srv://name:password@cluster.mongodb.net" value={address} onChange={(e) => (setAddress(e.target.value), setError(""))} /><button className="btn" disabled={busy}>{busy ? "Testing" : "Connect"}</button>
+      </form>
+      {error && <p className="note bad" role="alert">{error}</p>}
+      <p><Link className="link" to="/help?topic=app-own-database" target="_blank">How to get the address</Link></p></>
+  );
+}
+
+function Settings({ id, onChanged, onRefused }) {
   const [names, setNames] = useState(null);
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
   const [live, setLive] = useState(null);
-  const take = (a) => (setNames(a.envNames), setLive(a.live));
+  const [own, setOwn] = useState(null);
+  const take = (a) => (setNames(a.envNames), setLive(a.live), setOwn(a.ownDb));
   useEffect(() => void (id && api(`/api/apps/${id}`).then(take).catch((e) => toast(e.message, true))), [id]);
   if (!id) return <div className="rest"><b>Save or run the app first</b><p>Then you can add keys and passwords here that your code reads, without writing them into the files.</p></div>;
   const send = (env) => api(`/api/apps/${id}`, { method: "PUT", body: { env } }).then((a) => (take(a), onChanged(), toast("Saved. It counts from the next start."), true)).catch((e) => toast(e.message, true));
   return (
     <div className="keys">
-      <h3>Keys and passwords</h3><p>Your code reads them as process.env.NAME or os.environ["NAME"]. Nobody can read a value here again, you included.</p>
+      <h3>Keys and passwords</h3><p>Your code reads them as process.env.NAME or os.environ["NAME"]. They are stored encrypted, and this page never shows them again.</p>
       <ul>{names?.map((n) => <li key={n}><code>{n}</code><span>hidden</span><button className="icon-btn" aria-label={`Delete ${n}`} title="Delete" onClick={() => send({ name: n, value: null })}><Trash size={16} /></button></li>)}</ul>
       <form onSubmit={async (e) => { e.preventDefault(); if (key && (await send({ name: key.trim(), value }))) (setKey(""), setValue("")); }}>
         <input className="input" aria-label="Name" placeholder="NAME" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" /><input className="input" aria-label="Value" placeholder="Value" type="password" autoComplete="new-password" value={value} onChange={(e) => setValue(e.target.value)} /><button className="btn">Add</button>
       </form>
+      {names && <OwnDatabase id={id} own={own} onDone={(a) => (take(a), onChanged())} onRefused={onRefused} />}
       {live && <><h3>Published</h3><p><a className="link" href={live.url} target="_blank" rel="noreferrer">{live.url}</a></p><button className="btn bad" onClick={async () => {
         if (!(await ask({ title: "Take the app offline?", text: "Its link stops working until you publish again. The database stays.", yes: "Take offline", bad: true }))) return;
         api(`/api/apps/${id}/unpublish`, { method: "POST" }).then((a) => (take(a), toast("The app is offline."))).catch((e) => toast(e.message, true));
       }}>Take offline</button></>}
-      <h3>Good to know</h3><p>A backend sleeps after 10 quiet minutes and wakes with the next visit. Each app can store 25 MB. Files your server writes are lost when it sleeps, so keep everything in the database.</p>
+      <h3>Good to know</h3><p>A backend sleeps after 10 quiet minutes and wakes with the next visit. In our database each app can store 25 MB. Files your server writes are lost when it sleeps, so keep everything in the database.</p>
     </div>
   );
 }

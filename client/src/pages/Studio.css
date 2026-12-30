@@ -19,3 +19,5 @@
 .case .parts { display: grid; gap: 1px; font: 600 0.82rem/1.45 var(--code); } .case .parts i { position: static; height: auto; border: 0; background: none; font-style: normal; transform: none !important; }
 @media (max-width: 1100px) { .studio { --files: 170px; } }
 @media (max-width: 760px) { .tree-code { grid-template: auto minmax(0, 1fr) / 1fr; } .tree { display: flex; align-items: center; gap: 0.5rem; padding: 6px; border: 0; border-bottom: 1px solid var(--line); } .tree header { order: 2; border: 0; padding: 0; min-height: 0; } .tree header b, .tree ul { display: none; } .pick-file { display: block; flex: 1; min-height: 40px; padding: 0 0.7rem; } .keys form { grid-template-columns: 1fr; } .start li button { width: 158px; } .start .case { --s: 0.6 !important; } .start ul { gap: 1.6rem 0.4rem; } }
+.keys form.own-db { grid-template-columns: 1fr auto; margin-top: 1rem; } .keys .note { margin: 0.8rem 0; } .keys .own-db + p { margin-top: 0.8rem; }
+@media (max-width: 760px) { .keys form.own-db { grid-template-columns: 1fr; } }
